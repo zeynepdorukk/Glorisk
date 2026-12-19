@@ -1,7 +1,8 @@
 import { useMemo, useState } from 'react';
-import { ArrowDownWideNarrow, ArrowUpNarrowWide, Lightbulb, Search } from 'lucide-react';
+import { ArrowDownWideNarrow, ArrowUpNarrowWide, Lightbulb, Search, TrendingDown, TrendingUp } from 'lucide-react';
 
 import Sparkline from './Sparkline.jsx';
+import { formatDecimal } from '../lib/format.js';
 import { Button } from './ui/button.jsx';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from './ui/select.jsx';
 import { useI18n } from '../i18n.jsx';
@@ -17,7 +18,7 @@ export default function RankingPanel({
   onOpenFindings,
   pillarCorrelation,
 }) {
-  const { copy, regionLabel, countryName } = useI18n();
+  const { copy, regionLabel, countryName, locale } = useI18n();
   const sorts = useMemo(() => ({
     riskiest: { label: copy.ranking.riskiest, compare: (a, b) => b.score - a.score, icon: ArrowDownWideNarrow },
     safest: { label: copy.ranking.safest, compare: (a, b) => a.score - b.score, icon: ArrowUpNarrowWide },
@@ -34,6 +35,20 @@ export default function RankingPanel({
     () => [{ value: 'all', label: copy.ranking.allRegions }, ...regions.map((name) => ({ value: name, label: regionLabel(name) }))],
     [regions, copy.ranking.allRegions, regionLabel],
   );
+
+  const movers = useMemo(() => {
+    const withDelta = countries
+      .filter((country) => country.score !== null && country.trajectory?.length > 1)
+      .map((country) => ({
+        country,
+        delta: country.trajectory[country.trajectory.length - 1][1] - country.trajectory[0][1],
+      }))
+      .filter((item) => Number.isFinite(item.delta));
+    return {
+      up: [...withDelta].sort((a, b) => b.delta - a.delta).filter((item) => item.delta > 0).slice(0, 3),
+      down: [...withDelta].sort((a, b) => a.delta - b.delta).filter((item) => item.delta < 0).slice(0, 3),
+    };
+  }, [countries]);
 
   const rows = useMemo(() => {
     return countries
@@ -119,6 +134,45 @@ export default function RankingPanel({
           </Button>
         </div>
       </div>
+
+      {(movers.up.length > 0 || movers.down.length > 0) && (
+        <section className="border-b border-border px-4 py-3" aria-label={copy.ranking.movers}>
+          <h3 className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground">{copy.ranking.movers}</h3>
+          <div className="mt-2.5 grid grid-cols-2 gap-3">
+            {[
+              { key: 'up', label: copy.ranking.riskUp, items: movers.up, icon: TrendingUp, tone: 'text-rose-400' },
+              { key: 'down', label: copy.ranking.riskDown, items: movers.down, icon: TrendingDown, tone: 'text-emerald-400' },
+            ].map((column) => {
+              const MoverIcon = column.icon;
+              return (
+                <div key={column.key}>
+                  <p className={`flex items-center gap-1 text-[11px] font-medium ${column.tone}`}>
+                    <MoverIcon className="size-3.5" aria-hidden="true" />
+                    {column.label}
+                  </p>
+                  <ul className="mt-1.5 space-y-0.5">
+                    {column.items.map(({ country, delta }) => (
+                      <li key={country.id}>
+                        <button
+                          type="button"
+                          onClick={() => onSelect(country.id)}
+                          className="flex w-full items-baseline justify-between gap-2 rounded px-1 py-0.5 text-left transition hover:bg-muted/40"
+                        >
+                          <span className="min-w-0 truncate text-[12px] text-foreground/90">{countryName(country)}</span>
+                          <span className={`shrink-0 font-mono text-[11px] tabular-nums ${column.tone}`}>
+                            {delta > 0 ? '+' : ''}
+                            {formatDecimal(delta, locale, 1)}
+                          </span>
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
 
       <div className="min-h-0 flex-1 overflow-y-auto" role="listbox" aria-label={copy.ranking.aria} onKeyDown={onListKeyDown}>
         {rows.length === 0 && <p className="p-6 text-center text-sm text-muted-foreground">{copy.ranking.empty}</p>}

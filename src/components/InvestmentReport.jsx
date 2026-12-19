@@ -9,7 +9,8 @@ import {
   computeProfit,
   tariffSensitivity,
 } from '../lib/profitModel.js';
-import { ECONOMIC_INDICATORS, GOVERNANCE_INDICATORS } from '../lib/riskModel.js';
+import { ECONOMIC_INDICATORS, GOVERNANCE_INDICATORS, GRADE_BY_BAND } from '../lib/riskModel.js';
+import { SOURCE_CATALOG } from '../lib/sources.js';
 import { formatDate, formatDecimal, formatPercentPoints, formatValue } from '../lib/format.js';
 import { isEuMemberId } from '../lib/tariffRegimes.js';
 import { useI18n } from '../i18n.jsx';
@@ -102,8 +103,8 @@ function IndicatorTable({ title, definitions, pillar }) {
  * computed from data the project actually has, or an explicit, attributed gap
  * - never a plausible-looking placeholder.
  */
-export default function InvestmentReport({ open, countries = [], selectedId = null, generatedAt, onClose }) {
-  const { copy, countryName, bandLabel, confidence: confidenceText, indicator, locale } = useI18n();
+export default function InvestmentReport({ open, countries = [], selectedId = null, generatedAt, meta = null, onClose }) {
+  const { copy, countryName, bandLabel, confidence: confidenceText, indicator, regionLabel, locale } = useI18n();
 
   const firstId = countries[0]?.id ?? '';
   const [origin, setOrigin] = useState(countries.some((country) => country.id === 'TUR') ? 'TUR' : firstId);
@@ -173,6 +174,17 @@ export default function InvestmentReport({ open, countries = [], selectedId = nu
     .filter((item) => item.score !== null)
     .sort((a, b) => b.score - a.score)
     .slice(0, 3);
+  const grade = target.band ? GRADE_BY_BAND[target.band.id] : null;
+  const regionScores = countries
+    .filter((country) => country.id !== target.id && country.region === target.region && country.score !== null)
+    .map((country) => country.score)
+    .sort((a, b) => a - b);
+  const peerMedian = regionScores.length === 0
+    ? null
+    : regionScores.length % 2 === 1
+      ? regionScores[(regionScores.length - 1) / 2]
+      : (regionScores[regionScores.length / 2 - 1] + regionScores[regionScores.length / 2]) / 2;
+  const peerDelta = target.score !== null && peerMedian !== null ? target.score - peerMedian : null;
 
   return (
     <Dialog open={open} onOpenChange={(next) => { if (!next) closeReport(); }}>
@@ -272,9 +284,27 @@ export default function InvestmentReport({ open, countries = [], selectedId = nu
                 />
                 <Figure label={copy.report.margin} value={result.margin === null ? '—' : percent.format(result.margin)} />
               </div>
-              <p>{target.score !== null ? copy.report.execRisk(targetName, Math.round(target.score), target.band ? bandLabel(target.band) : '', target.rank, countries.filter((country) => country.score !== null).length) : copy.report.execNoRisk(targetName)}</p>
+              <p>
+                {target.score !== null && grade && target.band && (
+                  <>
+                    <strong className="font-semibold text-neutral-900">{copy.report.verdict(targetName, bandLabel(target.band), grade)}</strong>{' '}
+                  </>
+                )}
+                {target.score !== null ? copy.report.execRisk(targetName, Math.round(target.score), target.band ? bandLabel(target.band) : '', target.rank, countries.filter((country) => country.score !== null).length) : copy.report.execNoRisk(targetName)}
+              </p>
+              {peerDelta !== null && (
+                <p>{copy.report.peerLine(`${peerDelta > 0 ? '+' : ''}${formatDecimal(peerDelta, locale, 1)}`, regionLabel(target.region))}</p>
+              )}
               <p>{copy.report.execFinance(dutyText, money.format(result.pretaxProfit), money.format(result.annualRevenue), result.margin === null ? '—' : percent.format(result.margin))}</p>
               <p className="text-[11px] text-neutral-500">{copy.report.execNote}</p>
+              <p className="text-[11px] text-neutral-500">
+                {copy.report.trustLine(
+                  SOURCE_CATALOG.length,
+                  meta?.countryCount ?? countries.filter((country) => country.score !== null).length,
+                  meta?.yearRange ? `${meta.yearRange[0]}–${meta.yearRange[1]}` : '—',
+                  formatDate(generatedAt ?? new Date().toISOString(), locale),
+                )}
+              </p>
             </Section>
 
             {/* 02 Trade & diplomacy */}

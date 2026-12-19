@@ -127,6 +127,15 @@ export const RISK_BANDS = [
   { id: 'critical', label: 'Highest 20%', color: '#ef4444' },
 ];
 
+/** Glorisk's own letter grade, derived from the quintile band (A = lowest-risk fifth). */
+export const GRADE_BY_BAND = {
+  'very-low': 'A',
+  low: 'B',
+  medium: 'C',
+  high: 'D',
+  critical: 'E',
+};
+
 /** Linearly interpolated quantile of a sorted numeric sample. */
 export function quantile(sortedValues, fraction) {
   if (sortedValues.length === 0) return null;

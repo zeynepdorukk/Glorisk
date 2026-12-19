@@ -214,7 +214,7 @@ export default function App() {
 
   return (
     <div className="flex h-dvh flex-col overflow-hidden bg-background text-foreground">
-      <header className="z-[1500] flex h-12 shrink-0 items-center gap-3 border-b border-border bg-background px-3 sm:px-4">
+      <header className="z-[1500] flex h-14 shrink-0 items-center gap-4 border-b border-border bg-background px-4 sm:px-5">
         <div className="flex items-center gap-2.5">
           <Logo size={22} className="text-foreground" />
           <span className="text-base font-semibold tracking-tight text-foreground">Glorisk</span>
@@ -237,6 +237,7 @@ export default function App() {
             <Calculator className="size-3.5" />
             <span className="hidden sm:inline">{copy.simulator.short}</span>
           </Button>
+          <span className="mx-1 hidden h-5 w-px bg-border sm:block" aria-hidden="true" />
           <Button variant="ghost" size="icon" onClick={() => setSearchOpen(true)} aria-label={copy.app.searchCountries} title={copy.app.searchCountries}>
             <Search />
           </Button>
