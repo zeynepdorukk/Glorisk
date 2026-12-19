@@ -121,7 +121,11 @@ of 0 would fall back to the default animation;
 `src/lib/mapMotion.test.js` covers the motion options). Rotation between
 portrait and landscape, mobile sheet close/reopen and dynamic container
 resizes re-sync the viewport/inset tab order; those transitions are covered by
-unit tests in `src/lib/mapTransitions.test.js`. Country polygons are
+unit tests in `src/lib/mapTransitions.test.js`. From the moment a layout
+transition starts, a pending state masks every non-focused-selected polygon and
+microstate from the Tab order until the map size, sheet inset and any recenter
+flight have settled (with a timer fallback so settling also works when frames
+are throttled). Country polygons are
 rendered as SVG paths in a dedicated renderer so scored countries are
 keyboard-focusable buttons with localized ARIA labels, the same focus ring and
 focus-open tooltip, and Enter/Space selection; only polygons intersecting the

@@ -60,13 +60,30 @@ export function subscribeMapViewport(
  */
 export function observeMapResize(
   map,
-  { ResizeObserverImpl = globalThis.ResizeObserver } = {},
+  { ResizeObserverImpl = globalThis.ResizeObserver, onResize } = {},
 ) {
   const container = map?.getContainer?.();
   if (!container || typeof ResizeObserverImpl !== 'function') return () => {};
   const observer = new ResizeObserverImpl(() => {
+    onResize?.();
     map.invalidateSize();
   });
   observer.observe(container);
   return () => observer.disconnect();
+}
+
+/** True when Leaflet's cached map size matches the live container size. */
+export function isMapSizeSynced(container, mapSize) {
+  if (!container || !mapSize) return true;
+  return (
+    Math.abs(container.clientWidth - mapSize.x) < 1 &&
+    Math.abs(container.clientHeight - mapSize.y) < 1
+  );
+}
+
+/** True when the measured mobile sheet height matches the active bottom inset. */
+export function isSheetInsetSynced(sheetHeight, bottomInset, sheetOpen) {
+  if (!sheetOpen) return true;
+  if (!Number.isFinite(sheetHeight)) return true;
+  return Math.abs(sheetHeight - bottomInset) <= 1;
 }

@@ -39,9 +39,10 @@ export function isFeatureTabbable({
   selected = false,
   focused = false,
   moving = false,
+  layoutPending = false,
 } = {}) {
   if (selected && focused) return true;
-  if (moving) return false;
+  if (moving || layoutPending) return false;
   return Boolean(inViewport);
 }
 
@@ -103,13 +104,21 @@ export function isMarkerTabbable(
   marker,
   bounds,
   zoom,
-  { margin = 4, bottomInset = 0, selected = false, focused = false, moving = false } = {},
+  {
+    margin = 4,
+    bottomInset = 0,
+    selected = false,
+    focused = false,
+    moving = false,
+    layoutPending = false,
+  } = {},
 ) {
   return isFeatureTabbable({
     inViewport: isMarkerInViewport(marker, bounds, zoom, { margin, bottomInset }),
     selected,
     focused,
     moving,
+    layoutPending,
   });
 }
 

@@ -2,6 +2,8 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { isMarkerTabbable, unprojectFromPixel } from './mapData.js';
 import {
+  isMapSizeSynced,
+  isSheetInsetSynced,
   observeMapResize,
   readMapViewport,
   subscribeMapViewport,
@@ -136,17 +138,41 @@ describe('map viewport synchronization', () => {
     FakeResizeObserver.instances = [];
     const map = new FakeMap();
     map.invalidateSize = vi.fn();
-    const cleanup = observeMapResize(map, { ResizeObserverImpl: FakeResizeObserver });
+    const onResize = vi.fn();
+    const cleanup = observeMapResize(map, {
+      ResizeObserverImpl: FakeResizeObserver,
+      onResize,
+    });
     const observer = FakeResizeObserver.instances.at(-1);
 
     expect(observer.observed).toEqual([map.container]);
     observer.trigger();
+    expect(onResize).toHaveBeenCalledTimes(1);
     expect(map.invalidateSize).toHaveBeenCalledTimes(1);
+    expect(onResize.mock.invocationCallOrder[0]).toBeLessThan(
+      map.invalidateSize.mock.invocationCallOrder[0],
+    );
     observer.trigger();
     expect(map.invalidateSize).toHaveBeenCalledTimes(2);
 
     cleanup();
     expect(observer.disconnected).toBe(true);
+  });
+
+  it('checks whether the cached map size matches the live container', () => {
+    expect(isMapSizeSynced({ clientWidth: 390, clientHeight: 796 }, { x: 390, y: 796 })).toBe(true);
+    expect(isMapSizeSynced({ clientWidth: 844, clientHeight: 342 }, { x: 390, y: 796 })).toBe(false);
+    expect(isMapSizeSynced({ clientWidth: 844, clientHeight: 342 }, { x: 844, y: 342 })).toBe(true);
+    expect(isMapSizeSynced(null, { x: 844, y: 342 })).toBe(true);
+    expect(isMapSizeSynced({ clientWidth: 1, clientHeight: 1 }, null)).toBe(true);
+  });
+
+  it('checks whether the measured sheet height matches the active inset', () => {
+    expect(isSheetInsetSynced(574, 574, true)).toBe(true);
+    expect(isSheetInsetSynced(265, 574, true)).toBe(false);
+    expect(isSheetInsetSynced(265.4, 265, true)).toBe(true);
+    expect(isSheetInsetSynced(null, 0, true)).toBe(true);
+    expect(isSheetInsetSynced(574, 0, false)).toBe(true);
   });
 
   it('is a safe no-op without a container or ResizeObserver support', () => {

@@ -285,6 +285,7 @@ export default function App() {
             basemap={basemap}
             bottomInset={mobileBottomInset}
             bottomSheetOpen={mobileSheetOpen}
+            sheetRef={sheetRef}
             onSelect={selectCountry}
           />
           <div className="pointer-events-none absolute bottom-4 left-3 right-12 z-[900] sm:left-4 sm:right-14">

@@ -29,6 +29,8 @@ import {
   visibleLabelBounds,
 } from '../lib/mapLabels.js';
 import {
+  isMapSizeSynced,
+  isSheetInsetSynced,
   observeMapResize,
   readMapViewport,
   subscribeMapViewport,
@@ -122,9 +124,19 @@ function MapPanes() {
   return null;
 }
 
-function MapResizeSync() {
+function MapResizeSync({ onResizeStart }) {
   const map = useMap();
-  useEffect(() => observeMapResize(map), [map]);
+  useEffect(() => {
+    let lastSize = null;
+    return observeMapResize(map, {
+      onResize: () => {
+        const container = map.getContainer();
+        const key = `${container.clientWidth}x${container.clientHeight}`;
+        if (lastSize !== null && key !== lastSize) onResizeStart?.();
+        lastSize = key;
+      },
+    });
+  }, [map, onResizeStart]);
   return null;
 }
 
@@ -141,6 +153,7 @@ function CountryPolygons({
   selectedId,
   bandFilter,
   bottomInset = 0,
+  layoutPending = false,
   onSelect,
   renderer,
   onLayer,
@@ -282,6 +295,7 @@ function CountryPolygons({
         selected,
         focused: focusedSelectedId === iso3,
         moving,
+        layoutPending,
       });
       cleanups.push(
         syncCountryPolygon(element, polygon, {
@@ -306,6 +320,7 @@ function CountryPolygons({
     focusedSelectedId,
     selectedId,
     bottomInset,
+    layoutPending,
     byId,
     countryName,
     bandLabel,
@@ -505,7 +520,7 @@ function MicrostateMarker({
  * real positions. SVG is used in its own pane (not the shared canvas) so each
  * marker, and not an empty canvas above the choropleth, receives pointer events.
  */
-function MicrostateMarkers({ markers, byId, selectedId, bandFilter, bottomInset = 0, onSelect, renderer }) {
+function MicrostateMarkers({ markers, byId, selectedId, bandFilter, bottomInset = 0, layoutPending = false, onSelect, renderer }) {
   const { copy, countryName, bandLabel } = useI18n();
   const map = useMap();
   const [view, setView] = useState(() => readMapViewport(map));
@@ -560,6 +575,7 @@ function MicrostateMarkers({ markers, byId, selectedId, bandFilter, bottomInset 
           selected,
           focused: focusedId === position.id,
           moving,
+          layoutPending,
         });
         const tooltipText = mapTooltipText(country, null, {
           countryName,
@@ -589,13 +605,20 @@ function MicrostateMarkers({ markers, byId, selectedId, bandFilter, bottomInset 
   );
 }
 
-export default function MapView({ geometry, byId, selectedId, bandFilter, basemap, bottomInset = 0, bottomSheetOpen = false, onSelect }) {
+export default function MapView({ geometry, byId, selectedId, bandFilter, basemap, bottomInset = 0, bottomSheetOpen = false, sheetRef = null, onSelect }) {
   const { copy, language } = useI18n();
   const mapRef = useRef(null);
   const layerRef = useRef(null);
   const bottomInsetRef = useRef(bottomInset);
   bottomInsetRef.current = bottomInset;
   const focusedRef = useRef({ id: null, inset: null });
+  const [layoutPending, setLayoutPending] = useState(false);
+  const [layoutEpoch, setLayoutEpoch] = useState(0);
+  const previousInsetRef = useRef({ bottomInset, bottomSheetOpen });
+  const beginLayoutTransition = useCallback(() => {
+    setLayoutPending(true);
+    setLayoutEpoch((epoch) => epoch + 1);
+  }, []);
   // Panel open/close and responsive layout changes resize the map container in
   // the same commit as a selection. Refresh Leaflet's cached size before the
   // passive focus effect starts a fly-to, otherwise a later ResizeObserver
@@ -603,6 +626,68 @@ export default function MapView({ geometry, byId, selectedId, bandFilter, basema
   useLayoutEffect(() => {
     mapRef.current?.invalidateSize();
   });
+  // Layout transitions (rotation, browser chrome, panel resize) begin before
+  // Leaflet/React finish re-measuring the container and sheet inset. Mask all
+  // non-focused-selected map features until size, inset and any recenter flight
+  // have settled, so no offscreen feature is briefly left in the tab order.
+  useEffect(() => {
+    const onViewportChange = () => beginLayoutTransition();
+    window.addEventListener('resize', onViewportChange);
+    window.addEventListener('orientationchange', onViewportChange);
+    const viewport = window.visualViewport;
+    viewport?.addEventListener('resize', onViewportChange);
+    return () => {
+      window.removeEventListener('resize', onViewportChange);
+      window.removeEventListener('orientationchange', onViewportChange);
+      viewport?.removeEventListener('resize', onViewportChange);
+    };
+  }, [beginLayoutTransition]);
+  useEffect(() => {
+    const previous = previousInsetRef.current;
+    if (previous.bottomInset !== bottomInset || previous.bottomSheetOpen !== bottomSheetOpen) {
+      previousInsetRef.current = { bottomInset, bottomSheetOpen };
+      beginLayoutTransition();
+    }
+  }, [bottomInset, bottomSheetOpen, beginLayoutTransition]);
+  useEffect(() => {
+    if (!layoutPending) return undefined;
+    const map = mapRef.current;
+    let timer = 0;
+    let disposed = false;
+    const clearTimer = () => {
+      if (timer) {
+        window.clearTimeout(timer);
+        timer = 0;
+      }
+    };
+    const scheduleSettle = () => {
+      if (disposed) return;
+      clearTimer();
+      timer = window.setTimeout(() => {
+        if (disposed) return;
+        const synced = map
+          ? isMapSizeSynced(map.getContainer(), map.getSize())
+          : true;
+        const sheetNode = bottomSheetOpen && sheetRef ? sheetRef.current : null;
+        const sheetHeight = sheetNode ? sheetNode.getBoundingClientRect().height : null;
+        if (!synced || !isSheetInsetSynced(sheetHeight, bottomInset, bottomSheetOpen)) {
+          scheduleSettle();
+          return;
+        }
+        setLayoutPending(false);
+      }, 150);
+    };
+    const hold = () => clearTimer();
+    map?.on('movestart zoomstart move zoom', hold);
+    map?.on('moveend zoomend resize', scheduleSettle);
+    scheduleSettle();
+    return () => {
+      disposed = true;
+      clearTimer();
+      map?.off('movestart zoomstart move zoom', hold);
+      map?.off('moveend zoomend resize', scheduleSettle);
+    };
+  }, [layoutPending, layoutEpoch, bottomInset, bottomSheetOpen, sheetRef]);
   // MapContainer renders its children only once Leaflet is ready, so the layer
   // is not available during the parent's first round of effects.
   const [layerReady, setLayerReady] = useState(false);
@@ -728,7 +813,7 @@ export default function MapView({ geometry, byId, selectedId, bandFilter, basema
         maxBoundsViscosity={0.8}
         style={{ height: '100%', width: '100%', background: '#09090b' }}
       >
-        <MapResizeSync />
+        <MapResizeSync onResizeStart={beginLayoutTransition} />
         <MapPanes />
         <TileLayer
           key={localizedDarkBase ? 'hillshade' : basemap}
@@ -743,6 +828,7 @@ export default function MapView({ geometry, byId, selectedId, bandFilter, basema
             selectedId={selectedId}
             bandFilter={bandFilter}
             bottomInset={bottomInset}
+            layoutPending={layoutPending}
             onSelect={onSelect}
             renderer={polygonRenderer}
             onLayer={attachLayer}
@@ -755,6 +841,7 @@ export default function MapView({ geometry, byId, selectedId, bandFilter, basema
             selectedId={selectedId}
             bandFilter={bandFilter}
             bottomInset={bottomInset}
+            layoutPending={layoutPending}
             onSelect={onSelect}
             renderer={markerRenderer}
           />

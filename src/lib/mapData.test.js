@@ -140,6 +140,9 @@ describe('mapData', () => {
     expect(isFeatureTabbable({ inViewport: true })).toBe(true);
     expect(isFeatureTabbable({ inViewport: false })).toBe(false);
     expect(isFeatureTabbable({ inViewport: true, moving: true })).toBe(false);
+    expect(isFeatureTabbable({ inViewport: true, layoutPending: true })).toBe(false);
+    expect(isFeatureTabbable({ inViewport: true, layoutPending: true, selected: true, focused: false })).toBe(false);
+    expect(isFeatureTabbable({ inViewport: true, layoutPending: true, selected: true, focused: true })).toBe(true);
     expect(isFeatureTabbable({ inViewport: false, selected: true, focused: true })).toBe(true);
     expect(isFeatureTabbable({ inViewport: false, selected: true, focused: true, moving: true })).toBe(true);
     expect(isFeatureTabbable({ inViewport: false, selected: true, focused: false })).toBe(false);

@@ -178,6 +178,55 @@ describe('map layout transition viewport/inset resync', () => {
     ).toBe(true);
   });
 
+  it('masks non-focused-selected features while a layout transition is pending', () => {
+    const portrait = { minX: 1000, minY: 500, maxX: 1390, maxY: 1296 };
+    const map = new FakeMap(portrait);
+    const view = readMapViewport(map);
+    const visibleMarker = pixelMarker(1195, 600);
+    const visiblePolygon = pixelPolygon(1150, 580, 1250, 680);
+
+    // In-viewport normal features are masked as soon as layout becomes pending.
+    expect(isMarkerTabbable(visibleMarker, view.bounds, view.zoom, { bottomInset: 0 })).toBe(true);
+    expect(
+      isMarkerTabbable(visibleMarker, view.bounds, view.zoom, {
+        bottomInset: 0,
+        layoutPending: true,
+      }),
+    ).toBe(false);
+    expect(
+      isMarkerTabbable(visibleMarker, view.bounds, view.zoom, {
+        bottomInset: 0,
+        layoutPending: true,
+        selected: true,
+        focused: false,
+      }),
+    ).toBe(false);
+    // Only the focused selected feature survives the mask.
+    expect(
+      isMarkerTabbable(visibleMarker, view.bounds, view.zoom, {
+        bottomInset: 0,
+        layoutPending: true,
+        selected: true,
+        focused: true,
+      }),
+    ).toBe(true);
+
+    const polygonInView = isPolygonInViewport(visiblePolygon, view.bounds, view.zoom);
+    expect(isFeatureTabbable({ inViewport: polygonInView })).toBe(true);
+    expect(isFeatureTabbable({ inViewport: polygonInView, layoutPending: true })).toBe(false);
+    expect(
+      isFeatureTabbable({
+        inViewport: polygonInView,
+        layoutPending: true,
+        selected: true,
+        focused: true,
+      }),
+    ).toBe(true);
+
+    // Clearing the pending state re-enables normal tab order.
+    expect(isFeatureTabbable({ inViewport: true, layoutPending: false })).toBe(true);
+  });
+
   it('resyncs viewport bounds and tab order on dynamic container resize', () => {
     FakeResizeObserver.instances = [];
     // Desktop detail panel opening shrinks the map width 576 -> 544.
