@@ -1,5 +1,5 @@
 import { Suspense, lazy, useEffect, useState } from 'react';
-import { FileText, GitCompare, ShieldCheck, TriangleAlert, X } from 'lucide-react';
+import { BarChart3, FileText, GitCompare, ShieldCheck, TriangleAlert, X } from 'lucide-react';
 
 import Sparkline from './Sparkline.jsx';
 import CountryOutlook from './CountryOutlook.jsx';
@@ -112,6 +112,7 @@ export default function CountryPanel({
   onSelect,
   onClose,
   onOpenReport,
+  onOpenMarket,
   inCompare = false,
   compareDisabled = false,
   onToggleCompare,
@@ -147,6 +148,11 @@ export default function CountryPanel({
     .sort((a, b) => a.score - b.score);
   const strengths = scoredIndicators.slice(0, 2);
   const weaknesses = [...scoredIndicators].reverse().slice(0, 2);
+  const economicScore = country.economic?.usable ? country.economic.score : null;
+  const governanceScore = country.governance?.usable ? country.governance.score : null;
+  const pillarGap = economicScore !== null && governanceScore !== null ? Math.abs(economicScore - governanceScore) : null;
+  const riskierPillarLabel =
+    pillarGap !== null && pillarGap >= 2 ? (economicScore > governanceScore ? copy.country.economic : copy.country.governance) : null;
 
   return (
     <aside className="flex h-full flex-col bg-background" aria-label={copy.country.detail(localizedName)}>
@@ -159,18 +165,6 @@ export default function CountryPanel({
           </p>
         </div>
         <div className="flex items-center">
-          {onOpenReport && (
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              onClick={onOpenReport}
-              aria-label={copy.country.openReport}
-              title={copy.country.openReport}
-              className="text-muted-foreground hover:text-foreground"
-            >
-              <FileText />
-            </Button>
-          )}
           {onToggleCompare && (
             <Button
               variant="ghost"
@@ -189,6 +183,23 @@ export default function CountryPanel({
           </Button>
         </div>
       </header>
+
+      {(onOpenMarket || onOpenReport) && (
+        <div className="grid grid-cols-2 gap-2 border-b border-border px-5 py-3">
+          {onOpenMarket && (
+            <Button onClick={onOpenMarket} className="gap-1.5">
+              <BarChart3 className="size-4" aria-hidden="true" />
+              {copy.app.marketAnalysis}
+            </Button>
+          )}
+          {onOpenReport && (
+            <Button variant="outline" onClick={onOpenReport} className="gap-1.5 border-border bg-transparent hover:bg-muted/40 dark:bg-transparent dark:hover:bg-muted/40">
+              <FileText className="size-4" aria-hidden="true" />
+              {copy.report.short}
+            </Button>
+          )}
+        </div>
+      )}
 
       <div className="min-h-0 flex-1 overflow-y-auto">
         <section className="border-b border-border px-5 py-4">
@@ -259,6 +270,15 @@ export default function CountryPanel({
               <PillarBar label={copy.country.economic} score={country.economic?.score ?? null} usable={country.economic?.usable} />
               <PillarBar label={copy.country.governance} score={country.governance?.score ?? null} usable={country.governance?.usable} />
             </div>
+            {grade && country.band && (
+              <div className="mt-4 border-t border-border pt-3">
+                <p className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground">{copy.country.plainTitle}</p>
+                <p className="mt-1 text-[12px] leading-relaxed text-foreground/85">
+                  <strong className="font-semibold text-foreground">{copy.report.verdict(localizedName, bandLabel(country.band), grade)}</strong>{' '}
+                  {riskierPillarLabel ? copy.country.riskierPillar(riskierPillarLabel) : pillarGap !== null ? copy.country.pillarsBalanced : ''}
+                </p>
+              </div>
+            )}
           </div>
 
           <div className="mt-4 space-y-1">

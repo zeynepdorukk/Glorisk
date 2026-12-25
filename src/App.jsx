@@ -79,6 +79,21 @@ export default function App() {
   const [urlState, setUrlState] = useUrlState();
   const [searchOpen, setSearchOpen] = useState(false);
   const [rankingOpen, setRankingOpen] = useState(false);
+  const [showGuide, setShowGuide] = useState(() => {
+    try {
+      return window.localStorage.getItem('glorisk-guide-dismissed') !== '1';
+    } catch {
+      return true;
+    }
+  });
+  const dismissGuide = useCallback(() => {
+    setShowGuide(false);
+    try {
+      window.localStorage.setItem('glorisk-guide-dismissed', '1');
+    } catch {
+      // Storage unavailable (private mode); the banner simply returns next visit.
+    }
+  }, []);
   const [basemap, setBasemap] = useState('dark');
   const isDesktop = useMediaQuery('(min-width: 1024px)');
   const isWide = useMediaQuery('(min-width: 1280px)');
@@ -206,6 +221,7 @@ export default function App() {
           onSelect={selectCountry}
           onClose={clearSelection}
           onOpenReport={() => openView('report')}
+          onOpenMarket={() => openView('market')}
           inCompare={compareIds.includes(selected.id)}
           compareDisabled={compareIds.length >= 3}
           onToggleCompare={toggleCompare}
@@ -275,6 +291,32 @@ export default function App() {
           </Button>
         </div>
       </header>
+
+      {showGuide && (
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-border bg-muted/30 px-4 py-2.5 sm:px-5">
+          <p className="text-[12px] font-semibold text-foreground">{copy.overview.stepsTitle}</p>
+          <ol className="flex flex-wrap items-center gap-x-4 gap-y-1">
+            {copy.overview.steps.map((step, index) => (
+              <li key={step} className="flex items-baseline gap-1.5 text-[12px] text-muted-foreground">
+                <span className="font-mono text-[11px]">0{index + 1}</span>
+                {step}
+              </li>
+            ))}
+          </ol>
+          <div className="ml-auto flex items-center gap-2">
+            <Button variant="outline" size="sm" onClick={() => setSearchOpen(true)} className="border-border bg-transparent hover:bg-muted/40 dark:bg-transparent dark:hover:bg-muted/40">
+              {copy.app.guideFind}
+            </Button>
+            <Button size="sm" onClick={() => openView('market')} className="gap-1.5">
+              <BarChart3 className="size-3.5" aria-hidden="true" />
+              {copy.app.marketAnalysis}
+            </Button>
+            <Button variant="ghost" size="icon-sm" onClick={dismissGuide} aria-label={copy.app.guideDismiss} title={copy.app.guideDismiss} className="text-muted-foreground hover:text-foreground">
+              <X />
+            </Button>
+          </div>
+        </div>
+      )}
 
       <div className="relative flex min-h-0 flex-1">
         {isDesktop && (
