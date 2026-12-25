@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 
 const KEYS = { country: 'c', weight: 'w', band: 'band', view: 'view', compare: 'cmp', metric: 'layer' };
 
-const VIEWS = ['findings', 'method', 'sources', 'simulator', 'report', 'compare'];
+const VIEWS = ['findings', 'method', 'sources', 'simulator', 'report', 'compare', 'market'];
 const METRICS = ['composite', 'economic', 'governance'];
 
 function readCompare(params) {

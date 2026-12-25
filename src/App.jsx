@@ -1,5 +1,5 @@
 import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { Calculator, Info, Languages, Layers, Lightbulb, List, Loader2, Search, TriangleAlert, X } from 'lucide-react';
+import { BarChart3, Calculator, Info, Languages, Layers, Lightbulb, List, Loader2, Search, TriangleAlert, X } from 'lucide-react';
 
 import ErrorBoundary from './components/ErrorBoundary.jsx';
 import Legend from './components/Legend.jsx';
@@ -23,6 +23,7 @@ const CompareModal = lazy(() => import('./components/CompareModal.jsx'));
 const CountryPanel = lazy(() => import('./components/CountryPanel.jsx'));
 const FindingsModal = lazy(() => import('./components/FindingsModal.jsx'));
 const InvestmentReport = lazy(() => import('./components/InvestmentReport.jsx'));
+const MarketAnalysis = lazy(() => import('./components/MarketAnalysis.jsx'));
 const MethodologyModal = lazy(() => import('./components/MethodologyModal.jsx'));
 const SearchPalette = lazy(() => import('./components/SearchPalette.jsx'));
 const SimulatorModal = lazy(() => import('./components/SimulatorModal.jsx'));
@@ -90,9 +91,10 @@ export default function App() {
   const simulatorOpen = urlState.view === 'simulator';
   const reportOpen = urlState.view === 'report';
   const compareOpen = urlState.view === 'compare';
+  const marketOpen = urlState.view === 'market';
   // A dialog covers the map; keep background panels unmounted while open so
   // hidden charts never resize to 0x0 (especially during print emulation).
-  const modalOpen = methodologyOpen || sourcesOpen || findingsOpen || simulatorOpen || reportOpen || compareOpen || searchOpen;
+  const modalOpen = methodologyOpen || sourcesOpen || findingsOpen || simulatorOpen || reportOpen || compareOpen || marketOpen || searchOpen;
   // Addressable so a view can be linked, but replaced rather than pushed: Back
   // should leave the site, not reopen a dialog.
   const openView = useCallback((view) => setUrlState({ view }, { replace: true }), [setUrlState]);
@@ -167,14 +169,14 @@ export default function App() {
       if ((event.key === 'k' && (event.metaKey || event.ctrlKey)) || (event.key === '/' && !typing)) {
         event.preventDefault();
         setSearchOpen(true);
-      } else if (event.key === 'Escape' && !searchOpen && !methodologyOpen && !sourcesOpen && !findingsOpen && !simulatorOpen && !reportOpen && !compareOpen) {
+      } else if (event.key === 'Escape' && !searchOpen && !methodologyOpen && !sourcesOpen && !findingsOpen && !simulatorOpen && !reportOpen && !compareOpen && !marketOpen) {
         if (rankingOpen) setRankingOpen(false);
         else if (urlState.countryId) clearSelection();
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [searchOpen, methodologyOpen, sourcesOpen, findingsOpen, simulatorOpen, reportOpen, compareOpen, rankingOpen, urlState.countryId, clearSelection]);
+  }, [searchOpen, methodologyOpen, sourcesOpen, findingsOpen, simulatorOpen, reportOpen, compareOpen, marketOpen, rankingOpen, urlState.countryId, clearSelection]);
 
   if (status === 'loading') return <LoadingScreen />;
   if (status === 'error') return <ErrorScreen error={error} />;
@@ -229,6 +231,10 @@ export default function App() {
             />
           </div>
 
+          <Button variant="ghost" size="sm" className="px-2 sm:px-2.5" onClick={() => openView('market')} aria-label={copy.app.marketAnalysis} title={copy.app.marketAnalysis}>
+            <BarChart3 className="size-3.5" />
+            <span className="hidden sm:inline">{copy.app.marketAnalysis}</span>
+          </Button>
           <Button variant="ghost" size="sm" className="px-2 sm:px-2.5" onClick={() => openView('findings')} aria-label={copy.app.findings} title={copy.app.findings}>
             <Lightbulb className="size-3.5" />
             <span className="hidden sm:inline">{copy.app.findings}</span>
@@ -350,6 +356,9 @@ export default function App() {
                 onSelectCountry={selectCountry}
                 onSelectBand={(band) => setUrlState({ band }, { replace: true })}
                 onOpenMethod={() => openView('method')}
+                onOpenMarket={() => openView('market')}
+                onOpenSimulator={() => openView('simulator')}
+                onOpenReport={() => openView('report')}
               />
             </div>
           ) : null
@@ -410,6 +419,10 @@ export default function App() {
                 setRankingOpen(false);
                 openView('method');
               }}
+              onOpenMarket={() => {
+                setRankingOpen(false);
+                openView('market');
+              }}
             />
             <div className="min-h-0 flex-1 overflow-hidden">
               <ErrorBoundary>{ranking}</ErrorBoundary>
@@ -455,6 +468,18 @@ export default function App() {
             open
             countries={countries}
             defaultTargetId={urlState.countryId}
+            onOpenReport={() => openView('report')}
+            onClose={closeView}
+          />
+        </Suspense>
+      )}
+      {marketOpen && (
+        <Suspense fallback={<ModalLoading />}>
+          <MarketAnalysis
+            open
+            countries={countries}
+            defaultTargetId={urlState.countryId}
+            generatedAt={generatedAt}
             onOpenReport={() => openView('report')}
             onClose={closeView}
           />

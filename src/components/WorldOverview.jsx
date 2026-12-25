@@ -1,6 +1,8 @@
 import { useMemo, useState } from 'react';
+import { BarChart3, Calculator, FileText } from 'lucide-react';
 
 import { formatDecimal } from '../lib/format.js';
+import { Button } from './ui/button.jsx';
 import { RISK_BANDS, bandFor } from '../lib/riskModel.js';
 import { useI18n } from '../i18n.jsx';
 
@@ -68,6 +70,9 @@ export default function WorldOverview({
   onSelectCountry,
   onSelectBand,
   onOpenMethod,
+  onOpenMarket,
+  onOpenSimulator,
+  onOpenReport,
   compact = false,
 }) {
   const { copy, countryName, regionLabel, bandLabel, locale } = useI18n();
@@ -161,6 +166,12 @@ export default function WorldOverview({
               bandLabel={bandLabel}
               copy={copy}
             />
+            {onOpenMarket && (
+              <Button onClick={onOpenMarket} className="mt-3 w-full gap-2">
+                <BarChart3 className="size-4" aria-hidden="true" />
+                {copy.overview.heroMarket}
+              </Button>
+            )}
           </>
         )}
       </section>
@@ -169,9 +180,44 @@ export default function WorldOverview({
 
   return (
     <aside className="flex h-full flex-col bg-background" aria-label={copy.overview.title}>
-      <header className="border-b border-border px-4 py-3">
-        <h2 className="text-base font-semibold leading-tight text-foreground">{copy.overview.title}</h2>
-        <p className="mt-1 text-[11px] leading-snug text-muted-foreground">
+      <header className="border-b border-border px-5 py-5">
+        <p className="text-[10px] font-medium uppercase tracking-[0.18em] text-muted-foreground">{copy.overview.heroEyebrow}</p>
+        <h2 className="mt-2 text-lg font-semibold leading-snug tracking-tight text-foreground">{copy.overview.heroTitle}</h2>
+        <p className="mt-1.5 text-[12px] leading-relaxed text-muted-foreground">{copy.overview.heroSub}</p>
+        <div className="mt-4 space-y-2">
+          {onOpenMarket && (
+            <Button onClick={onOpenMarket} className="w-full gap-2">
+              <BarChart3 className="size-4" aria-hidden="true" />
+              {copy.overview.heroMarket}
+            </Button>
+          )}
+          <div className="grid grid-cols-2 gap-2">
+            {onOpenSimulator && (
+              <Button variant="outline" onClick={onOpenSimulator} className="gap-1.5 border-border bg-transparent hover:bg-muted/40 dark:bg-transparent dark:hover:bg-muted/40">
+                <Calculator className="size-3.5" aria-hidden="true" />
+                {copy.overview.heroSimulator}
+              </Button>
+            )}
+            {onOpenReport && (
+              <Button variant="outline" onClick={onOpenReport} className="gap-1.5 border-border bg-transparent hover:bg-muted/40 dark:bg-transparent dark:hover:bg-muted/40">
+                <FileText className="size-3.5" aria-hidden="true" />
+                {copy.overview.heroReport}
+              </Button>
+            )}
+          </div>
+        </div>
+        <div className="mt-5">
+          <h3 className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground">{copy.overview.stepsTitle}</h3>
+          <ol className="mt-2 space-y-1.5">
+            {copy.overview.steps.map((step, index) => (
+              <li key={step} className="flex items-baseline gap-2.5 text-[12px] leading-snug text-foreground/85">
+                <span className="shrink-0 font-mono text-[11px] text-muted-foreground">0{index + 1}</span>
+                <span>{step}</span>
+              </li>
+            ))}
+          </ol>
+        </div>
+        <p className="mt-4 text-[10px] leading-snug text-muted-foreground">
           {copy.overview.subtitle(copy.overview.layers[metric] ?? metric)}
         </p>
       </header>
@@ -181,7 +227,7 @@ export default function WorldOverview({
           <p className="p-4 text-[12px] text-muted-foreground">{copy.overview.empty}</p>
         ) : (
           <>
-            <section className="border-b border-border px-4 py-4">
+            <section className="border-b border-border px-5 py-4">
               <div className="grid grid-cols-3 gap-3">
                 <Stat label={copy.overview.countries} value={scored.length} suffix={`/${countries.length}`} />
                 <Stat label={copy.overview.median} value={median === null ? '—' : formatDecimal(median, locale, 1)} suffix="/100" />
@@ -189,7 +235,7 @@ export default function WorldOverview({
               </div>
             </section>
 
-            <section className="border-b border-border px-4 py-4">
+            <section className="border-b border-border px-5 py-4">
               <h3 className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground">{copy.overview.distribution}</h3>
               <Distribution
                 distribution={distribution}
@@ -201,7 +247,7 @@ export default function WorldOverview({
               />
             </section>
 
-            <section className="border-b border-border px-4 py-4">
+            <section className="border-b border-border px-5 py-4">
               <h3 className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground">{copy.overview.regions}</h3>
               <ul className="mt-2.5 space-y-2">
                 {regions.map((entry) => (
@@ -222,7 +268,7 @@ export default function WorldOverview({
             </section>
 
             {metric === 'composite' && (
-              <section className="border-b border-border px-4 py-4">
+              <section className="border-b border-border px-5 py-4">
                 <div className="flex items-center justify-between gap-2">
                   <h3 className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground">{copy.overview.movers}</h3>
                   <div role="group" aria-label={copy.overview.movers} className="inline-flex rounded-md border border-border p-0.5">
