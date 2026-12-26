@@ -220,6 +220,21 @@ export interface ImportRecord {
   updatedAt: string;
 }
 
+export interface Invitation {
+  id: string;
+  orgId: string;
+  email: string;
+  role: OrgRole;
+  /** SHA-256 of the raw token. The raw token is never stored. */
+  tokenHash: string;
+  invitedBy: string | null;
+  expiresAt: string;
+  acceptedAt: string | null;
+  acceptedBy: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface AuditEntry {
   id: string;
   orgId: string | null;
@@ -419,6 +434,28 @@ export interface ImportsRepo {
   listByOrg(orgId: string, limit?: number): Promise<ImportRecord[]>;
 }
 
+export interface InvitationsRepo {
+  create(input: {
+    orgId: string;
+    email: string;
+    role: OrgRole;
+    tokenHash: string;
+    expiresAt: string;
+    invitedBy: string | null;
+  }): Promise<Invitation>;
+  listByOrg(orgId: string): Promise<Invitation[]>;
+  findPendingByEmail(orgId: string, email: string): Promise<Invitation | null>;
+  delete(orgId: string, invitationId: string): Promise<boolean>;
+  /** Trusted lookup by token hash (owner connection in Postgres). */
+  findByTokenHash(tokenHash: string): Promise<Invitation | null>;
+  /**
+   * Atomically marks the invitation accepted and inserts the
+   * membership. Trusted operation: callers must have already
+   * verified token hash, expiry and email match.
+   */
+  acceptInvitation(invitationId: string, userId: string): Promise<{ invitation: Invitation; membership: Membership }>;
+}
+
 export interface StorageAdapter {
   put(key: string, bytes: Uint8Array): Promise<void>;
   get(key: string): Promise<Uint8Array | null>;
@@ -431,6 +468,7 @@ export interface Repositories {
   reports: ReportRepo;
   actions: ActionRepo;
   audit: AuditRepo;
+  invitations: InvitationsRepo;
   imports: ImportsRepo;
   global: GlobalRepo;
   storage: StorageAdapter;

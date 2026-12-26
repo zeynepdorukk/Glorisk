@@ -1,5 +1,5 @@
 import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { BarChart3, Calculator, Info, Languages, Layers, Lightbulb, List, Loader2, Search, TriangleAlert, X } from 'lucide-react';
+import { BarChart3, Calculator, Info, Languages, Layers, Lightbulb, List, Loader2, Search, TriangleAlert, User, X } from 'lucide-react';
 
 import ErrorBoundary from './components/ErrorBoundary.jsx';
 import Legend from './components/Legend.jsx';
@@ -15,6 +15,7 @@ import { useUrlState } from './lib/useUrlState.js';
 import { useMediaQuery } from './lib/useMediaQuery.js';
 import { formatDate } from './lib/format.js';
 import { switchLanguage } from './lib/locale.js';
+import { useAuth } from './auth/useAuth.js';
 import { useI18n } from './i18n.jsx';
 
 // Dialogs and the country detail load on demand so the first map paint only
@@ -24,6 +25,8 @@ const CountryPanel = lazy(() => import('./components/CountryPanel.jsx'));
 const FindingsModal = lazy(() => import('./components/FindingsModal.jsx'));
 const InvestmentReport = lazy(() => import('./components/InvestmentReport.jsx'));
 const MarketAnalysis = lazy(() => import('./components/MarketAnalysis.jsx'));
+const AuthModal = lazy(() => import('./components/auth/AuthModal.jsx'));
+const ProtectedApp = lazy(() => import('./components/auth/ProtectedApp.jsx'));
 const MethodologyModal = lazy(() => import('./components/MethodologyModal.jsx'));
 const SearchPalette = lazy(() => import('./components/SearchPalette.jsx'));
 const SimulatorModal = lazy(() => import('./components/SimulatorModal.jsx'));
@@ -76,6 +79,7 @@ function ErrorScreen({ error }) {
 
 export default function App() {
   const { copy, locale, language, countryName } = useI18n();
+  const { user } = useAuth();
   const [urlState, setUrlState] = useUrlState();
   const [searchOpen, setSearchOpen] = useState(false);
   const [rankingOpen, setRankingOpen] = useState(false);
@@ -107,9 +111,11 @@ export default function App() {
   const reportOpen = urlState.view === 'report';
   const compareOpen = urlState.view === 'compare';
   const marketOpen = urlState.view === 'market';
+  const loginOpen = urlState.view === 'login' || urlState.view === 'register' || urlState.view === 'recover';
+  const appOpen = urlState.view === 'app' || urlState.view === 'onboarding' || urlState.view === 'account';
   // A dialog covers the map; keep background panels unmounted while open so
   // hidden charts never resize to 0x0 (especially during print emulation).
-  const modalOpen = methodologyOpen || sourcesOpen || findingsOpen || simulatorOpen || reportOpen || compareOpen || marketOpen || searchOpen;
+  const modalOpen = methodologyOpen || sourcesOpen || findingsOpen || simulatorOpen || reportOpen || compareOpen || marketOpen || loginOpen || searchOpen;
   // Addressable so a view can be linked, but replaced rather than pushed: Back
   // should leave the site, not reopen a dialog.
   const openView = useCallback((view) => setUrlState({ view }, { replace: true }), [setUrlState]);
@@ -184,14 +190,28 @@ export default function App() {
       if ((event.key === 'k' && (event.metaKey || event.ctrlKey)) || (event.key === '/' && !typing)) {
         event.preventDefault();
         setSearchOpen(true);
-      } else if (event.key === 'Escape' && !searchOpen && !methodologyOpen && !sourcesOpen && !findingsOpen && !simulatorOpen && !reportOpen && !compareOpen && !marketOpen) {
+      } else if (event.key === 'Escape' && !searchOpen && !methodologyOpen && !sourcesOpen && !findingsOpen && !simulatorOpen && !reportOpen && !compareOpen && !marketOpen && !loginOpen) {
         if (rankingOpen) setRankingOpen(false);
         else if (urlState.countryId) clearSelection();
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [searchOpen, methodologyOpen, sourcesOpen, findingsOpen, simulatorOpen, reportOpen, compareOpen, marketOpen, rankingOpen, urlState.countryId, clearSelection]);
+  }, [searchOpen, methodologyOpen, sourcesOpen, findingsOpen, simulatorOpen, reportOpen, compareOpen, marketOpen, loginOpen, rankingOpen, urlState.countryId, clearSelection]);
+
+  if (appOpen) {
+    return (
+      <Suspense fallback={<LoadingScreen />}>
+        <ProtectedApp
+          onClose={closeView}
+          onSignIn={() => openView('login')}
+          onOpenMarket={() => openView('market')}
+          onOpenSimulator={() => openView('simulator')}
+          onOpenReport={() => openView('report')}
+        />
+      </Suspense>
+    );
+  }
 
   if (status === 'loading') return <LoadingScreen />;
   if (status === 'error') return <ErrorScreen error={error} />;
@@ -277,6 +297,17 @@ export default function App() {
           </Button>
           <Button variant="ghost" size="icon" onClick={() => openView('method')} aria-label={copy.app.methodology} title={copy.app.methodology}>
             <Info />
+          </Button>
+          <Button
+            variant="ghost"
+            size="sm"
+            className="px-2 sm:px-2.5"
+            onClick={() => openView(user ? 'app' : 'login')}
+            aria-label={copy.app.account}
+            title={copy.app.account}
+          >
+            <User className="size-3.5" />
+            <span className="hidden sm:inline">{user ? copy.app.account : copy.app.signIn}</span>
           </Button>
           <Button
             variant="ghost"
@@ -512,6 +543,16 @@ export default function App() {
             defaultTargetId={urlState.countryId}
             onOpenReport={() => openView('report')}
             onClose={closeView}
+          />
+        </Suspense>
+      )}
+      {loginOpen && (
+        <Suspense fallback={<ModalLoading />}>
+          <AuthModal
+            open
+            initialMode={urlState.view}
+            onClose={closeView}
+            onSuccess={() => openView('app')}
           />
         </Suspense>
       )}

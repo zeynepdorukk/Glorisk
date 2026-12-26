@@ -1,6 +1,6 @@
 /**
  * Integration tests for the Postgres repositories against a real
- * PostgreSQL wire protocol (PGlite over a TCP socket, dataDir on
+ * PostgreSQL server process (embedded-postgres binary, dataDir on
  * disk). Gated by GLORISK_INTEGRATION_PG=1 so the default unit suite
  * stays fast; run with `npm run test:integration`.
  *
@@ -15,12 +15,12 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { PGlite } from '@electric-sql/pglite';
-import { PGLiteSocketServer } from '@electric-sql/pglite-socket';
+import EmbeddedPostgres from 'embedded-postgres';
 import postgres from 'postgres';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { confirmImport, previewImport } from '../modules/ingestion/service.js';
+import { acceptInvitation, createInvitation } from '../modules/identity/service.js';
 import { createMemoryRepositories } from './memory.js';
 import { createPgRepositories } from './pg.js';
 import type { GlobalRepo } from './types.js';
@@ -61,42 +61,69 @@ async function freePort(): Promise<number> {
   });
 }
 
+const DB_PASSWORD = 'postgres-test-password';
+
 interface Engine {
-  db: PGlite;
-  socket: PGLiteSocketServer;
+  pg: EmbeddedPostgres;
   port: number;
 }
 
-async function bootEngine(dataDir: string, applySchema: boolean): Promise<Engine> {
-  const db = new PGlite({ dataDir });
-  await db.waitReady;
+async function bootEngine(dataDir: string, applySchema: boolean, port: number): Promise<Engine> {
+  const pg = new EmbeddedPostgres({
+    databaseDir: path.join(dataDir, 'pg'),
+    user: 'postgres',
+    password: DB_PASSWORD,
+    port,
+    persistent: true,
+    autoRehydrateSymlinks: true,
+    // Windows hosts may default to a non-ASCII locale name that
+    // initdb rejects; pin C/UTF8 for determinism everywhere.
+    initdbFlags: ['--locale=C', '--encoding=UTF8'],
+    onLog: () => {},
+    onError: () => {},
+  });
+  if (applySchema) await pg.initialise();
+  await pg.start();
   if (applySchema) {
-    await db.exec(await readRepo('supabase/tests/_local_stubs.sql'));
-    await db.exec(await readRepo('supabase/migrations/20261226120000_core_schema.sql'));
-    await db.exec(await readRepo('supabase/migrations/20261226120100_rls_policies.sql'));
-    await db.exec(await readRepo('supabase/migrations/20261226120200_imports_and_constraints.sql'));
-    await db.exec(`
-      insert into auth.users (id, raw_user_meta_data) values
-        ('${USER_A}', '{"name":"Owner A"}'),
-        ('${USER_B}', '{"name":"Analyst B"}'),
-        ('${USER_C}', '{"name":"Owner C"}');
-      insert into public.organizations (id, name, slug) values
-        ('${ORG1}', 'Acme Export', 'acme-export'),
-        ('${ORG2}', 'Beta Distribution', 'beta');
-      insert into public.memberships (org_id, user_id, role) values
-        ('${ORG1}', '${USER_A}', 'owner'),
-        ('${ORG1}', '${USER_B}', 'analyst'),
-        ('${ORG2}', '${USER_C}', 'owner');
-      insert into public.markets (iso3, iso2, name, region) values
-        ('TUR', 'TR', 'Türkiye', 'Europe & Central Asia'),
-        ('DEU', 'DE', 'Germany', 'Europe & Central Asia');
-    `);
+    await pg.createDatabase('glorisk_test');
+    const client = pg.getPgClient('glorisk_test');
+    await client.connect();
+    try {
+      for (const file of [
+        'supabase/tests/_local_stubs.sql',
+        'supabase/migrations/20261226120000_core_schema.sql',
+        'supabase/migrations/20261226120100_rls_policies.sql',
+        'supabase/migrations/20261226120200_imports_and_constraints.sql',
+        'supabase/migrations/20261226120300_invitations.sql',
+      ]) {
+        await client.query(await readRepo(file));
+      }
+      await client.query(`
+        insert into auth.users (id, raw_user_meta_data) values
+          ('${USER_A}', '{"name":"Owner A"}'),
+          ('${USER_B}', '{"name":"Analyst B"}'),
+          ('${USER_C}', '{"name":"Owner C"}'),
+          ('eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee', '{"name":"Invitee E"}');
+        insert into public.organizations (id, name, slug) values
+          ('${ORG1}', 'Acme Export', 'acme-export'),
+          ('${ORG2}', 'Beta Distribution', 'beta');
+        insert into public.memberships (org_id, user_id, role) values
+          ('${ORG1}', '${USER_A}', 'owner'),
+          ('${ORG1}', '${USER_B}', 'analyst'),
+          ('${ORG2}', '${USER_C}', 'owner');
+        insert into public.markets (iso3, iso2, name, region) values
+          ('TUR', 'TR', 'Türkiye', 'Europe & Central Asia'),
+          ('DEU', 'DE', 'Germany', 'Europe & Central Asia');
+      `);
+    } finally {
+      await client.end();
+    }
   }
-  const port = await freePort();
-  const socket = new PGLiteSocketServer({ db, port, host: '127.0.0.1', maxConnections: 10 });
-  await socket.start();
-  return { db, socket, port };
+  return { pg, port };
 }
+
+const connectionString = (port: number) =>
+  `postgres://postgres:${DB_PASSWORD}@127.0.0.1:${port}/glorisk_test`;
 
 describePg('postgres repositories (integration)', () => {
   let dataDir: string;
@@ -109,14 +136,13 @@ describePg('postgres repositories (integration)', () => {
 
   beforeAll(async () => {
     dataDir = await mkdtemp(path.join(os.tmpdir(), 'glorisk-pgtest-'));
-    engine = await bootEngine(dataDir, true);
-    client = postgres(`postgres://postgres@127.0.0.1:${engine.port}/postgres`, { max: 5, idle_timeout: 2 });
+    engine = await bootEngine(dataDir, true, await freePort());
+    client = postgres(connectionString(engine.port), { max: 5, prepare: false });
   }, 180_000);
 
   afterAll(async () => {
     await client?.end().catch(() => {});
-    await engine?.socket.stop().catch(() => {});
-    await engine?.db.close().catch(() => {});
+    await engine?.pg.stop().catch(() => {});
     if (dataDir) await rm(dataDir, { recursive: true, force: true }).catch(() => {});
   }, 120_000);
 
@@ -196,13 +222,42 @@ describePg('postgres repositories (integration)', () => {
     expect(products.filter((p) => p.sku === 'W-1')).toHaveLength(1);
   }, 120_000);
 
-  it('data survives a full engine restart on the same dataDir', async () => {
-    await client.end();
-    await engine.socket.stop();
-    await engine.db.close();
+  it('invitation acceptance creates a membership under RLS', async () => {
+    const USER_E = 'eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee';
+    const reposA = reposFor(USER_A);
+    const reposE = reposFor(USER_E);
+    const { invitation, token } = await createInvitation(reposA, USER_A, ORG1, { email: 'invitee@example.com', role: 'analyst' });
+    expect(invitation.email).toBe('invitee@example.com');
+    expect((invitation as unknown as Record<string, unknown>)['tokenHash']).toBeUndefined();
 
-    engine = await bootEngine(dataDir, false);
-    client = postgres(`postgres://postgres@127.0.0.1:${engine.port}/postgres`, { max: 5, idle_timeout: 2 });
+    // Wrong-email principal cannot redeem the token.
+    await expect(
+      acceptInvitation(reposE, { userId: USER_E, email: 'wrong@example.com' }, token),
+    ).rejects.toMatchObject({ status: 403 });
+
+    const accepted = await acceptInvitation(reposE, { userId: USER_E, email: 'invitee@example.com' }, token);
+    expect(accepted.membership.role).toBe('analyst');
+
+    // The new member now reads org1 products through RLS.
+    const visible = await reposE.catalog.listProducts(ORG1);
+    expect(visible.length).toBeGreaterThan(0);
+    // Org2 owner still sees nothing of org1.
+    const reposC = reposFor(USER_C);
+    expect(await reposC.catalog.listProducts(ORG1)).toHaveLength(0);
+
+    // Token is single-use.
+    await expect(
+      acceptInvitation(reposE, { userId: USER_E, email: 'invitee@example.com' }, token),
+    ).rejects.toMatchObject({ status: 422 });
+  }, 60_000);
+
+  it('data survives a full engine restart on the same dataDir', async () => {
+    const { port } = engine;
+    await client.end();
+    await engine.pg.stop();
+
+    engine = await bootEngine(dataDir, false, port);
+    client = postgres(connectionString(engine.port), { max: 5, prepare: false });
     const reposA = reposFor(USER_A);
     const skus = (await reposA.catalog.listProducts(ORG1)).map((p) => p.sku).sort();
     expect(skus).toContain('W-1');

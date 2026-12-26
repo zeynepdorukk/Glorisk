@@ -28,7 +28,9 @@ const baseRepos = createMemoryRepositories(new FileGlobalRepo(path.join(repoRoot
 // With DATABASE_URL set, authenticated requests run against
 // persistent Postgres repositories bound to the caller's identity
 // (RLS-enforced); anonymous/public reads keep the file datasets.
-const sql = config.databaseUrl ? postgres(config.databaseUrl, { max: 5 }) : null;
+// prepare:false — required for transaction-mode poolers (Supavisor):
+// named prepared statements are per-connection and break under pooling.
+const sql = config.databaseUrl ? postgres(config.databaseUrl, { max: 5, prepare: false }) : null;
 const app = createApp({
   config,
   repos: baseRepos,

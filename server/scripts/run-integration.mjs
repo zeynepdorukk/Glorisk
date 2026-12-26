@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 const serverDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const vitestBin = path.join(serverDir, 'node_modules', 'vitest', 'vitest.mjs');
 
-const child = spawn(process.execPath, [vitestBin, 'run', 'src/db/pg.integration.test.ts'], {
+const child = spawn(process.execPath, [vitestBin, 'run', 'src/db/pg.integration.test.ts', ...process.argv.slice(2)], {
   cwd: serverDir,
   stdio: 'inherit',
   env: { ...process.env, GLORISK_INTEGRATION_PG: '1' },

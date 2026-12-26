@@ -5,12 +5,23 @@ import { assertOrgRole, requireAuth } from '../../auth/middleware.js';
 import type { AppVariables } from '../../context.js';
 import { notFound } from '../../errors.js';
 import { parseBody, requirePrincipal } from '../../http.js';
-import { addMember, createOrganization, removeMember, updateMemberRole } from './service.js';
+import {
+  acceptInvitation,
+  addMember,
+  createInvitation,
+  createOrganization,
+  removeMember,
+  revokeInvitation,
+  toPublicInvitation,
+  updateMemberRole,
+} from './service.js';
 
 const roleSchema = z.enum(['owner', 'admin', 'analyst', 'viewer']);
 const createOrgSchema = z.object({ name: z.string().trim().min(2).max(120) });
 const addMemberSchema = z.object({ userId: z.string().min(1), role: roleSchema });
 const updateRoleSchema = z.object({ role: roleSchema });
+const inviteSchema = z.object({ email: z.string().email(), role: roleSchema });
+const acceptInviteSchema = z.object({ token: z.string().min(10) });
 
 export function identityRoutes(): Hono<{ Variables: AppVariables }> {
   const app = new Hono<{ Variables: AppVariables }>();
@@ -37,6 +48,34 @@ export function identityRoutes(): Hono<{ Variables: AppVariables }> {
     const body = await parseBody(c, createOrgSchema);
     const org = await createOrganization(c.var.repos, principal.userId, body.name);
     return c.json({ org }, 201);
+  });
+
+  app.post('/invitations/accept', requireAuth, async (c) => {
+    const principal = requirePrincipal(c);
+    const body = await parseBody(c, acceptInviteSchema);
+    const accepted = await acceptInvitation(c.var.repos, principal, body.token);
+    return c.json({ membership: accepted.membership, invitation: toPublicInvitation(accepted.invitation) });
+  });
+
+  app.post('/orgs/:orgId/invitations', requireAuth, async (c) => {
+    assertOrgRole(c, 'admin');
+    const principal = requirePrincipal(c);
+    const body = await parseBody(c, inviteSchema);
+    const result = await createInvitation(c.var.repos, principal.userId, c.req.param('orgId'), body);
+    return c.json({ invitation: result.invitation, token: result.token }, 201);
+  });
+
+  app.get('/orgs/:orgId/invitations', async (c) => {
+    assertOrgRole(c, 'admin');
+    const invitations = await c.var.repos.invitations.listByOrg(c.req.param('orgId'));
+    return c.json({ invitations: invitations.map(toPublicInvitation) });
+  });
+
+  app.delete('/orgs/:orgId/invitations/:invitationId', requireAuth, async (c) => {
+    assertOrgRole(c, 'admin');
+    const principal = requirePrincipal(c);
+    await revokeInvitation(c.var.repos, principal.userId, c.req.param('orgId'), c.req.param('invitationId'));
+    return c.body(null, 204);
   });
 
   app.get('/orgs/:orgId', async (c) => {

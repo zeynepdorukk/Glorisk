@@ -12,6 +12,7 @@ project** (Phase 1, 2026-12-26). Decisions and rationale:
 | `supabase/migrations/20261226120000_core_schema.sql` | Types, 28 tables, constraints, indexes, `updated_at`/audit/transition triggers, `handle_new_user` |
 | `supabase/migrations/20261226120100_rls_policies.sql` | RLS helpers (`is_org_member`, `has_org_role`, `shares_org_with`), policies, grants |
 | `supabase/migrations/20261226120200_imports_and_constraints.sql` | `imports` history table + policies, audit-insert policy, cost/inventory natural-key unique indexes |
+| `supabase/migrations/20261226120300_invitations.sql` | `invitations` (token-hash only, pending-unique email per org) + admin-gated policies |
 | `supabase/tests/_local_stubs.sql` | Vanilla-Postgres-only stub `auth` schema + roles for local validation. **Never run on hosted Supabase.** |
 | `supabase/tests/schema_validation.sql` | Persona assertions (owner/analyst/viewer/anon) |
 | `supabase/tests/run-validation.mjs` | PGlite harness — `npm run test:schema` |
@@ -62,7 +63,9 @@ rows via a definer trigger; clients cannot insert audit rows.
 
 **Identity:** `organizations` (slug unique, `archived_at` soft
 archive) · `profiles` (1:1 with `auth.users`, created by trigger) ·
-`memberships` (PK `org_id+user_id`).
+`memberships` (PK `org_id+user_id`) · `invitations` (email + role,
+SHA-256 token hash only, 7-day expiry, one pending per email/org;
+acceptance is a trusted server operation after token+email checks).
 
 **Reference (global):** `markets` (ISO3 unique, region/income/coords)
 · `hs_codes` (`system` HS/CN/HTS + `code` unique, self-FK parent) ·
@@ -121,7 +124,7 @@ npm run test:schema   # PGlite (real Postgres, in-process)
 ```
 
 Runs stubs → all migrations → persona assertions and currently
-passes: **29 public tables, 89 RLS policies**. Assertions cover
+passes: **30 public tables, 93 RLS policies**. Assertions cover
 cross-org invisibility (0-row updates), viewer/analyst write denial,
 admin-only deletes and audit visibility, SKU/check-constraint
 violations, the full action lifecycle with trigger-stamped decider,

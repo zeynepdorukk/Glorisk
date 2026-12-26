@@ -74,8 +74,9 @@ actions and storage still fall back to memory in the Postgres
 wiring until their adapters land. Global datasets read from
 Postgres tables when bound to a user, else from `public/data`.
 
-Run the Postgres integration suite (PGlite over TCP, includes a
-full engine restart on the same dataDir):
+Run the Postgres integration suite (embedded real PostgreSQL
+binary over TCP, includes a full engine restart on the same
+dataDir):
 
 ```bash
 npm run test:integration

@@ -23,6 +23,8 @@ import type {
   ImportClaimInput,
   ImportRecord,
   ImportsRepo,
+  Invitation,
+  InvitationsRepo,
   InventorySnapshot,
   Listing,
   OrderLineRecord,
@@ -415,15 +417,77 @@ class MemoryImports implements ImportsRepo {
   }
 }
 
+class MemoryInvitations implements InvitationsRepo {
+  items = new Map<string, Invitation>();
+
+  constructor(private readonly orgs: MemoryOrgs) {}
+
+  async create(input: {
+    orgId: string;
+    email: string;
+    role: OrgRole;
+    tokenHash: string;
+    expiresAt: string;
+    invitedBy: string | null;
+  }): Promise<Invitation> {
+    const ts = nowIso();
+    const invitation: Invitation = {
+      ...input,
+      id: newId(),
+      acceptedAt: null,
+      acceptedBy: null,
+      createdAt: ts,
+      updatedAt: ts,
+    };
+    this.items.set(invitation.id, invitation);
+    return invitation;
+  }
+
+  async listByOrg(orgId: string) {
+    return [...this.items.values()].filter((i) => i.orgId === orgId);
+  }
+
+  async findPendingByEmail(orgId: string, email: string) {
+    return (
+      [...this.items.values()].find(
+        (i) => i.orgId === orgId && i.email.toLowerCase() === email.toLowerCase() && i.acceptedAt === null,
+      ) ?? null
+    );
+  }
+
+  async delete(orgId: string, invitationId: string) {
+    const found = this.items.get(invitationId);
+    if (!found || found.orgId !== orgId) return false;
+    this.items.delete(invitationId);
+    return true;
+  }
+
+  async findByTokenHash(tokenHash: string) {
+    return [...this.items.values()].find((i) => i.tokenHash === tokenHash) ?? null;
+  }
+
+  async acceptInvitation(invitationId: string, userId: string) {
+    const invitation = this.items.get(invitationId);
+    if (!invitation) throw conflict('Invitation not found');
+    invitation.acceptedAt = nowIso();
+    invitation.acceptedBy = userId;
+    invitation.updatedAt = nowIso();
+    const membership = await this.orgs.addMembership({ orgId: invitation.orgId, userId, role: invitation.role });
+    return { invitation, membership };
+  }
+}
+
 /** Bundle of in-memory repos used by tests and local development. */
 export function createMemoryRepositories(global: GlobalRepo): Repositories {
+  const orgs = new MemoryOrgs();
   const repos: Repositories = {
-    orgs: new MemoryOrgs(),
+    orgs,
     catalog: new MemoryCatalog(),
     analyses: new MemoryAnalyses(),
     reports: new MemoryReports(),
     actions: new MemoryActions(),
     audit: new MemoryAudit(),
+    invitations: new MemoryInvitations(orgs),
     imports: new MemoryImports(),
     global,
     storage: new MemoryStorage(),

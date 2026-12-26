@@ -28,6 +28,8 @@ import type {
   GlobalRepo,
   ImportClaimInput,
   ImportRecord,
+  Invitation,
+  InvitationsRepo,
   ImportsRepo,
   InventorySnapshot,
   Listing,
@@ -83,6 +85,22 @@ export class PgExecutor {
         }
         return this.als.run(tx, () => fn(tx));
       });
+    } catch (error) {
+      mapPgError(error);
+    }
+  }
+
+  /**
+   * Trusted transaction on the owner connection (no SET ROLE, RLS
+   * bypassed as table owner). Reserved for invitation acceptance,
+   * where the caller has already verified the token hash, expiry
+   * and email match — never for ordinary user operations.
+   */
+  async trusted<T>(fn: (tx: PgTx) => Promise<T>): Promise<T> {
+    const existing = this.als.getStore();
+    if (existing) return fn(existing);
+    try {
+      return await this.sql.begin(async (tx: PgTx) => this.als.run(tx, () => fn(tx)));
     } catch (error) {
       mapPgError(error);
     }
@@ -541,6 +559,76 @@ class PgImports implements ImportsRepo {
   }
 }
 
+function mapInvitation(r: any): import('./types.js').Invitation {
+  return {
+    id: r.id, orgId: r.org_id, email: r.email, role: r.role, tokenHash: r.token_hash,
+    invitedBy: r.invited_by ?? null, expiresAt: iso(r.expires_at),
+    acceptedAt: r.accepted_at ? iso(r.accepted_at) : null,
+    acceptedBy: r.accepted_by ?? null,
+    createdAt: iso(r.created_at), updatedAt: iso(r.updated_at),
+  };
+}
+
+class PgInvitations implements InvitationsRepo {
+  constructor(private readonly exec: PgExecutor) {}
+
+  async create(input: { orgId: string; email: string; role: OrgRole; tokenHash: string; expiresAt: string; invitedBy: string | null }) {
+    return this.exec.tx(async (tx) => {
+      const [row] = await tx`
+        insert into public.invitations (org_id, email, role, token_hash, expires_at, invited_by)
+        values (${input.orgId}, ${input.email}, ${input.role}, ${input.tokenHash}, ${input.expiresAt}, ${input.invitedBy})
+        returning *`;
+      return mapInvitation(row);
+    });
+  }
+
+  async listByOrg(orgId: string) {
+    return this.exec.tx(async (tx) => {
+      const rows = await tx`select * from public.invitations where org_id = ${orgId} order by created_at desc`;
+      return rows.map(mapInvitation);
+    });
+  }
+
+  async findPendingByEmail(orgId: string, email: string) {
+    return this.exec.tx(async (tx) => {
+      const [row] = await tx`
+        select * from public.invitations
+        where org_id = ${orgId} and lower(email) = lower(${email}) and accepted_at is null`;
+      return row ? mapInvitation(row) : null;
+    });
+  }
+
+  async delete(orgId: string, invitationId: string) {
+    return this.exec.tx(async (tx) => {
+      const result = await tx`delete from public.invitations where org_id = ${orgId} and id = ${invitationId}`;
+      return (result.count ?? 0) > 0;
+    });
+  }
+
+  async findByTokenHash(tokenHash: string) {
+    return this.exec.trusted(async (tx) => {
+      const [row] = await tx`select * from public.invitations where token_hash = ${tokenHash}`;
+      return row ? mapInvitation(row) : null;
+    });
+  }
+
+  async acceptInvitation(invitationId: string, userId: string) {
+    return this.exec.trusted(async (tx) => {
+      const [invitation] = await tx`
+        update public.invitations
+        set accepted_at = now(), accepted_by = ${userId}
+        where id = ${invitationId} and accepted_at is null
+        returning *`;
+      if (!invitation) throw conflict('Invitation already accepted');
+      const [membership] = await tx`
+        insert into public.memberships (org_id, user_id, role)
+        values (${invitation.org_id}, ${userId}, ${invitation.role})
+        returning *`;
+      return { invitation: mapInvitation(invitation), membership: mapMembership(membership) };
+    });
+  }
+}
+
 class PgGlobal implements GlobalRepo {
   constructor(private readonly exec: PgExecutor) {}
 
@@ -716,6 +804,7 @@ export function createPgRepositories(sql: PgTx, userId: string | null, base: Rep
     orgs: new PgOrgs(exec),
     catalog: new PgCatalog(exec),
     audit: new PgAudit(exec),
+    invitations: new PgInvitations(exec),
     imports: new PgImports(exec),
     global: new PgGlobal(exec),
     transaction: async (fn) => exec.tx(async () => fn(repos)),
