@@ -21,3 +21,8 @@ jobs:
       - run: npm run lint
       - run: npm test
       - run: npm run build
+      - name: Backend typecheck and tests
+        run: |
+          npm --prefix server ci
+          npm --prefix server run typecheck
+          npm --prefix server test

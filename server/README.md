@@ -1,0 +1,46 @@
+# Glorisk API
+
+TypeScript modular monolith (Hono) implementing the backend modules
+in [docs/ARCHITECTURE.md](../docs/ARCHITECTURE.md): Identity & Orgs,
+Glo Risk, Profit AI, Commerce AI, AI Orchestration, Reports and
+Approvals. Business logic lives in `src/modules/*/service.ts`;
+HTTP handlers, validation and authz live in `routes.ts` +
+`src/auth/*`. Deterministic engines (`riskModel`, `profitModel`,
+`marketAnalysis`, `excelReport`) are imported unchanged from the
+root `src/lib` — one source of truth for explorer and API.
+
+## Run
+
+```bash
+npm install        # in server/
+npm run dev        # tsx watch, port 8787 (PORT env overrides)
+npm test           # vitest (in-process Hono client, no port needed)
+npm run typecheck
+```
+
+Local dev auth: set `ALLOW_DEV_AUTH=1` (ignored in production) and
+send `x-dev-user-id`, plus `x-dev-org-id` / `x-dev-role` headers.
+Production auth expects a Supabase Bearer JWT (JWKS preferred,
+`SUPABASE_JWT_SECRET` HS256 fallback) — see `src/auth/supabaseJwt.ts`.
+
+## Environment
+
+| Variable | Purpose |
+|---|---|
+| `PORT` | Listen port (default 8787) |
+| `NODE_ENV` | `development` \| `test` \| `production` |
+| `SUPABASE_URL` | Supabase project URL (JWT issuer/JWKS) |
+| `SUPABASE_JWT_SECRET` | Legacy HS256 verification fallback |
+| `ALLOW_DEV_AUTH=1` | Enable dev header auth (never in production) |
+| `OPENAI_API_KEY` / `OPENAI_MODEL` | AI provider (defaults to the deterministic fake when unset) |
+| `AI_PROVIDER` | `auto` \| `openai` \| `fake` |
+| `ENCRYPTION_KEY` | Base64 32-byte AES-GCM key for marketplace credentials |
+
+## Status
+
+Repositories are in-memory for tenant data (tests + local dev) and
+file-backed for global datasets (`public/data`), behind the
+interfaces in `src/db/types.ts`. Swapping in Supabase/Postgres and
+R2 adapters is a wiring change in `src/index.ts`, not a rewrite.
+Shopify OAuth and PDF rendering return structured 501s until their
+Phase 3/2 pieces land — no fake success states.

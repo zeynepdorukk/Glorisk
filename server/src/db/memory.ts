@@ -1,0 +1,283 @@
+/**
+ * In-memory repository implementations for local development and
+ * tests. They honour the same org-scoping contract as the Postgres
+ * implementation (every read/write is filtered by orgId), so service
+ * logic and authorization behaviour are identical in both worlds.
+ * Production wiring swaps these for Supabase/Postgres adapters
+ * behind the same interfaces (see db/types.ts).
+ */
+
+import type {
+  ActionRecord,
+  ActionRepo,
+  ActionStatus,
+  Analysis,
+  AnalysisRepo,
+  AuditEntry,
+  AuditRepo,
+  CatalogRepo,
+  CostComponent,
+  GlobalRepo,
+  Listing,
+  Membership,
+  OrgRepo,
+  OrgRole,
+  Organization,
+  Product,
+  ProductVariant,
+  ReportRecord,
+  ReportRepo,
+  SalesChannel,
+  StorageAdapter,
+} from './types.js';
+
+const nowIso = () => new Date().toISOString();
+const newId = () => crypto.randomUUID();
+
+export function slugify(name: string): string {
+  const slug = name
+    .toLowerCase()
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+  return slug || 'org';
+}
+
+class MemoryOrgs implements OrgRepo {
+  orgs = new Map<string, Organization>();
+  memberships: Membership[] = [];
+
+  async createOrg(input: { name: string; slug: string }): Promise<Organization> {
+    const ts = nowIso();
+    const org: Organization = { id: newId(), name: input.name, slug: input.slug, archivedAt: null, createdAt: ts, updatedAt: ts };
+    this.orgs.set(org.id, org);
+    return org;
+  }
+  async getOrg(orgId: string) {
+    return this.orgs.get(orgId) ?? null;
+  }
+  async getOrgBySlug(slug: string) {
+    return [...this.orgs.values()].find((o) => o.slug === slug) ?? null;
+  }
+  async findMembership(orgId: string, userId: string) {
+    return this.memberships.find((m) => m.orgId === orgId && m.userId === userId) ?? null;
+  }
+  async listMembershipsForUser(userId: string) {
+    return this.memberships.filter((m) => m.userId === userId);
+  }
+  async listMembers(orgId: string) {
+    return this.memberships.filter((m) => m.orgId === orgId);
+  }
+  async addMembership(m: { orgId: string; userId: string; role: OrgRole }): Promise<Membership> {
+    const ts = nowIso();
+    const membership: Membership = { ...m, createdAt: ts, updatedAt: ts };
+    this.memberships.push(membership);
+    return membership;
+  }
+  async updateMembershipRole(orgId: string, userId: string, role: OrgRole) {
+    const found = this.memberships.find((m) => m.orgId === orgId && m.userId === userId);
+    if (!found) return null;
+    found.role = role;
+    found.updatedAt = nowIso();
+    return found;
+  }
+  async removeMembership(orgId: string, userId: string) {
+    const before = this.memberships.length;
+    this.memberships = this.memberships.filter((m) => !(m.orgId === orgId && m.userId === userId));
+    return this.memberships.length < before;
+  }
+  async countOwners(orgId: string) {
+    return this.memberships.filter((m) => m.orgId === orgId && m.role === 'owner').length;
+  }
+}
+
+class MemoryCatalog implements CatalogRepo {
+  products = new Map<string, Product>();
+  variants = new Map<string, ProductVariant>();
+  costs = new Map<string, CostComponent>();
+  channels = new Map<string, SalesChannel>();
+  listings = new Map<string, Listing>();
+
+  async createProduct(p: Omit<Product, 'id' | 'createdAt' | 'updatedAt'>) {
+    const ts = nowIso();
+    const product: Product = { ...p, id: newId(), createdAt: ts, updatedAt: ts };
+    this.products.set(product.id, product);
+    return product;
+  }
+  async getProduct(orgId: string, productId: string) {
+    const found = this.products.get(productId);
+    return found && found.orgId === orgId ? found : null;
+  }
+  async listProducts(orgId: string) {
+    return [...this.products.values()].filter((p) => p.orgId === orgId);
+  }
+  async updateProduct(orgId: string, productId: string, patch: Partial<Product>) {
+    const found = await this.getProduct(orgId, productId);
+    if (!found) return null;
+    Object.assign(found, patch, { id: found.id, orgId: found.orgId, updatedAt: nowIso() });
+    return found;
+  }
+  async deleteProduct(orgId: string, productId: string) {
+    if (!(await this.getProduct(orgId, productId))) return false;
+    this.products.delete(productId);
+    for (const [id, v] of this.variants) if (v.productId === productId) this.variants.delete(id);
+    for (const [id, c] of this.costs) if (c.productId === productId) this.costs.delete(id);
+    for (const [id, l] of this.listings) if (l.productId === productId) this.listings.delete(id);
+    return true;
+  }
+  async createVariant(v: Omit<ProductVariant, 'id' | 'createdAt' | 'updatedAt'>) {
+    const ts = nowIso();
+    const variant: ProductVariant = { ...v, id: newId(), createdAt: ts, updatedAt: ts };
+    this.variants.set(variant.id, variant);
+    return variant;
+  }
+  async listVariants(orgId: string, productId: string) {
+    return [...this.variants.values()].filter((v) => v.orgId === orgId && v.productId === productId);
+  }
+  async createCostComponent(c: Omit<CostComponent, 'id' | 'createdAt' | 'updatedAt'>) {
+    const ts = nowIso();
+    const cost: CostComponent = { ...c, id: newId(), createdAt: ts, updatedAt: ts };
+    this.costs.set(cost.id, cost);
+    return cost;
+  }
+  async listCostComponents(orgId: string, productId: string) {
+    return [...this.costs.values()].filter((c) => c.orgId === orgId && c.productId === productId);
+  }
+  async createChannel(ch: Omit<SalesChannel, 'id' | 'createdAt' | 'updatedAt'>) {
+    const ts = nowIso();
+    const channel: SalesChannel = { ...ch, id: newId(), createdAt: ts, updatedAt: ts };
+    this.channels.set(channel.id, channel);
+    return channel;
+  }
+  async getChannel(orgId: string, channelId: string) {
+    const found = this.channels.get(channelId);
+    return found && found.orgId === orgId ? found : null;
+  }
+  async listChannels(orgId: string) {
+    return [...this.channels.values()].filter((c) => c.orgId === orgId);
+  }
+  async createListing(l: Omit<Listing, 'id' | 'createdAt' | 'updatedAt'>) {
+    const ts = nowIso();
+    const listing: Listing = { ...l, id: newId(), createdAt: ts, updatedAt: ts };
+    this.listings.set(listing.id, listing);
+    return listing;
+  }
+  async getListing(orgId: string, listingId: string) {
+    const found = this.listings.get(listingId);
+    return found && found.orgId === orgId ? found : null;
+  }
+  async listListings(orgId: string) {
+    return [...this.listings.values()].filter((l) => l.orgId === orgId);
+  }
+  async updateListing(orgId: string, listingId: string, patch: Partial<Listing>) {
+    const found = await this.getListing(orgId, listingId);
+    if (!found) return null;
+    Object.assign(found, patch, { id: found.id, orgId: found.orgId, updatedAt: nowIso() });
+    return found;
+  }
+}
+
+class MemoryAnalyses implements AnalysisRepo {
+  items = new Map<string, Analysis>();
+  async create(a: Omit<Analysis, 'id' | 'createdAt' | 'updatedAt'>) {
+    const ts = nowIso();
+    const analysis: Analysis = { ...a, id: newId(), createdAt: ts, updatedAt: ts };
+    this.items.set(analysis.id, analysis);
+    return analysis;
+  }
+  async get(orgId: string, analysisId: string) {
+    const found = this.items.get(analysisId);
+    return found && found.orgId === orgId ? found : null;
+  }
+  async listByOrg(orgId: string) {
+    return [...this.items.values()].filter((a) => a.orgId === orgId);
+  }
+  async updateStatus(orgId: string, analysisId: string, status: Analysis['status']) {
+    const found = await this.get(orgId, analysisId);
+    if (!found) return null;
+    found.status = status;
+    found.updatedAt = nowIso();
+    return found;
+  }
+}
+
+class MemoryReports implements ReportRepo {
+  items = new Map<string, ReportRecord>();
+  async create(r: Omit<ReportRecord, 'id' | 'createdAt' | 'updatedAt'>) {
+    const ts = nowIso();
+    const report: ReportRecord = { ...r, id: newId(), createdAt: ts, updatedAt: ts };
+    this.items.set(report.id, report);
+    return report;
+  }
+  async get(orgId: string, reportId: string) {
+    const found = this.items.get(reportId);
+    return found && found.orgId === orgId ? found : null;
+  }
+  async listByOrg(orgId: string) {
+    return [...this.items.values()].filter((r) => r.orgId === orgId);
+  }
+  async update(orgId: string, reportId: string, patch: Partial<ReportRecord>) {
+    const found = await this.get(orgId, reportId);
+    if (!found) return null;
+    Object.assign(found, patch, { id: found.id, orgId: found.orgId, updatedAt: nowIso() });
+    return found;
+  }
+}
+
+export class MemoryActions implements ActionRepo {
+  items = new Map<string, ActionRecord>();
+  async create(a: Omit<ActionRecord, 'id' | 'createdAt' | 'updatedAt'>) {
+    const ts = nowIso();
+    const action: ActionRecord = { ...a, id: newId(), createdAt: ts, updatedAt: ts };
+    this.items.set(action.id, action);
+    return action;
+  }
+  async get(orgId: string, actionId: string) {
+    const found = this.items.get(actionId);
+    return found && found.orgId === orgId ? found : null;
+  }
+  async listByOrg(orgId: string, status?: ActionStatus) {
+    return [...this.items.values()].filter((a) => a.orgId === orgId && (!status || a.status === status));
+  }
+  async update(orgId: string, actionId: string, patch: Partial<ActionRecord>) {
+    const found = await this.get(orgId, actionId);
+    if (!found) return null;
+    Object.assign(found, patch, { id: found.id, orgId: found.orgId, updatedAt: nowIso() });
+    return found;
+  }
+}
+
+class MemoryAudit implements AuditRepo {
+  entries: AuditEntry[] = [];
+  async append(entry: Omit<AuditEntry, 'id' | 'createdAt'>) {
+    this.entries.push({ ...entry, id: newId(), createdAt: nowIso() });
+  }
+  async listByOrg(orgId: string, limit = 100) {
+    return this.entries.filter((e) => e.orgId === orgId).slice(-limit).reverse();
+  }
+}
+
+export class MemoryStorage implements StorageAdapter {
+  objects = new Map<string, Uint8Array>();
+  async put(key: string, bytes: Uint8Array) {
+    this.objects.set(key, bytes);
+  }
+  async get(key: string) {
+    return this.objects.get(key) ?? null;
+  }
+}
+
+/** Bundle of in-memory repos used by tests and local development. */
+export function createMemoryRepositories(global: GlobalRepo) {
+  return {
+    orgs: new MemoryOrgs(),
+    catalog: new MemoryCatalog(),
+    analyses: new MemoryAnalyses(),
+    reports: new MemoryReports(),
+    actions: new MemoryActions(),
+    audit: new MemoryAudit(),
+    global,
+    storage: new MemoryStorage(),
+  };
+}
