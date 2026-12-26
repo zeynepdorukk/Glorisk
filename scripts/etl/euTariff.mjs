@@ -20,11 +20,11 @@
  * refuses to publish an empty or malformed export.
  */
 
-import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { parseEuDutyRate } from '../../src/lib/dutyRate.js';
+import { preserveOnFailure, writeJsonAtomic } from './resilient.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const OUT_FILE = path.join(ROOT, 'public', 'data', 'euTariffs.json');
@@ -295,8 +295,7 @@ export async function buildEuTariffs() {
     source: EU_SOURCE,
     entries,
   };
-  await fs.mkdir(path.dirname(OUT_FILE), { recursive: true });
-  await fs.writeFile(OUT_FILE, JSON.stringify(payload));
+  await writeJsonAtomic(OUT_FILE, payload);
   log(
     `chapters ${chapterTables}, headings ${stats.headings}, subheadings ${stats.subheadings}, CN8 lines ${entries.length}`,
   );
@@ -305,5 +304,6 @@ export async function buildEuTariffs() {
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  await buildEuTariffs();
+  const { preserved } = await preserveOnFailure('EU CN 2026 tariffs', OUT_FILE, () => buildEuTariffs());
+  if (preserved) log('keeping the previous euTariffs.json vintage; the refresh continues without new EU tariff lines');
 }

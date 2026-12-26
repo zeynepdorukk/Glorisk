@@ -12,6 +12,8 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { fetchTextWithRetry, preserveOnFailure, writeJsonAtomic } from './resilient.mjs';
+
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const OUT_FILE = path.join(ROOT, 'public', 'data', 'outlook.json');
 const API = 'https://www.imf.org/external/datamapper/api/v1';
@@ -29,26 +31,17 @@ export const OUTLOOK_INDICATORS = [
 ];
 
 const log = (...parts) => console.log('[outlook]', ...parts);
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-async function fetchJson(url, { attempts = 4 } = {}) {
-  let lastError;
-  for (let attempt = 1; attempt <= attempts; attempt += 1) {
-    try {
-      const response = await fetch(url, {
-        headers: { accept: 'application/json', 'user-agent': 'Glorisk data pipeline' },
-        signal: AbortSignal.timeout(60_000),
-      });
-      if (!response.ok) throw new Error(`HTTP ${response.status}`);
-      const text = await response.text();
-      if (!text.trimStart().startsWith('{')) throw new Error('non-JSON response');
-      return JSON.parse(text);
-    } catch (error) {
-      lastError = error;
-      if (attempt < attempts) await sleep(1000 * 2 ** (attempt - 1));
-    }
-  }
-  throw new Error(`IMF request failed: ${url}\n  ${lastError?.message}`);
+async function fetchJson(url) {
+  const { status, text } = await fetchTextWithRetry(url, {
+    attempts: 3,
+    timeoutMs: 30_000,
+    baseDelayMs: 1500,
+    headers: { 'user-agent': 'Glorisk data pipeline (https://github.com/zeynepdorukk/Glorisk)' },
+  });
+  if (status !== 200) throw new Error(`IMF request failed: ${url}\n  HTTP ${status}`);
+  if (!text.trimStart().startsWith('{')) throw new Error(`IMF request failed: ${url}\n  non-JSON response`);
+  return JSON.parse(text);
 }
 
 function editionFromSource(source) {
@@ -137,7 +130,7 @@ export async function buildOutlook() {
     countries: countriesData,
   };
 
-  await fs.writeFile(OUT_FILE, JSON.stringify(payload));
+  await writeJsonAtomic(OUT_FILE, payload);
   log(`edition ${payload.source.edition}; ${Object.keys(countriesData).length} countries, ${withForecast} with projections ${forecastFrom}+`);
   log(`coverage ${OUTLOOK_INDICATORS.map((d) => `${d.key}=${coverage[d.key]}`).join(' ')}`);
   log(`wrote public/data/outlook.json (${(JSON.stringify(payload).length / 1024).toFixed(0)} KB)`);
@@ -145,5 +138,9 @@ export async function buildOutlook() {
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  await buildOutlook();
+  // A blocked or down IMF endpoint must not abort the whole daily
+  // refresh: keep serving the last good WEO vintage and let the
+  // other datasets update. With no previous file this still fails.
+  const { preserved } = await preserveOnFailure('IMF WEO outlook', OUT_FILE, () => buildOutlook());
+  if (preserved) log('keeping the previous outlook.json vintage; the refresh continues without new WEO data');
 }

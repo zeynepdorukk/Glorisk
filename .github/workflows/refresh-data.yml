@@ -22,23 +22,30 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
           cache: npm
       - run: npm ci
 
       - name: Rebuild datasets
+        timeout-minutes: 20
         run: npm run etl
 
       - name: Rebuild the US tariff dataset
+        timeout-minutes: 10
         run: npm run etl:hts
 
       - name: Rebuild the EU tariff dataset
+        timeout-minutes: 10
         run: npm run etl:eu
 
       - name: Rebuild the IMF WEO outlook
+        # Non-fatal by design: the script preserves the last good
+        # outlook.json vintage when the IMF endpoint is unreachable.
+        timeout-minutes: 10
         run: npm run etl:outlook
 
       - name: Rebuild the UN Comtrade trade flows
+        timeout-minutes: 30
         run: npm run etl:trade
 
       - name: Sanity check the output

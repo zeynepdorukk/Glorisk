@@ -17,6 +17,8 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { preserveOnFailure, writeJsonAtomic } from './resilient.mjs';
+
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const DATA_DIR = path.join(ROOT, 'public', 'data');
 const OUT_DIR = path.join(DATA_DIR, 'trade');
@@ -225,26 +227,40 @@ export async function buildTrade() {
   }
 
   await fs.mkdir(OUT_DIR, { recursive: true });
-  // Remove stale country files from previous runs before writing.
-  for (const file of await fs.readdir(OUT_DIR)) {
-    if (file.endsWith('.json') && file !== 'index.json') await fs.unlink(path.join(OUT_DIR, file));
-  }
-
-  let written = 0;
+  // Stage the full new vintage first and only swap it in once it is
+  // known-good. Deleting the previous files up front would leave the
+  // site with no trade data if anything failed mid-write.
   let bilateralPartners = 0;
-  const available = [];
+  const staged = [];
   for (const [iso, record] of [...records].sort((a, b) => a[0].localeCompare(b[0]))) {
     if (!record.world?.exports || !record.world?.imports) continue;
     const exportsObj = Object.fromEntries(Object.entries(record.exports).sort((a, b) => b[1] - a[1]));
     const importsObj = Object.fromEntries(Object.entries(record.imports).sort((a, b) => b[1] - a[1]));
     bilateralPartners += Object.keys(exportsObj).length + Object.keys(importsObj).length;
-    const compact = { year: record.year, world: record.world, exports: exportsObj, imports: importsObj };
-    await fs.writeFile(path.join(OUT_DIR, `${iso}.json`), JSON.stringify(compact));
-    available.push(iso);
-    written += 1;
+    staged.push({ iso, compact: { year: record.year, world: record.world, exports: exportsObj, imports: importsObj } });
   }
 
-  if (written < 150) throw new Error(`only ${written} reporters with usable data, expected at least 150`);
+  if (staged.length < 150) throw new Error(`only ${staged.length} reporters with usable data, expected at least 150`);
+
+  const stagingDir = path.join(OUT_DIR, `.staging-${process.pid}`);
+  await fs.mkdir(stagingDir, { recursive: true });
+  try {
+    for (const { iso, compact } of staged) {
+      await fs.writeFile(path.join(stagingDir, `${iso}.json`), JSON.stringify(compact));
+    }
+  } catch (error) {
+    await fs.rm(stagingDir, { recursive: true, force: true });
+    throw error;
+  }
+  for (const file of await fs.readdir(OUT_DIR)) {
+    if (file.endsWith('.json') && file !== 'index.json') await fs.unlink(path.join(OUT_DIR, file));
+  }
+  for (const { iso } of staged) {
+    await fs.rename(path.join(stagingDir, `${iso}.json`), path.join(OUT_DIR, `${iso}.json`));
+  }
+  await fs.rm(stagingDir, { recursive: true, force: true });
+  const written = staged.length;
+  const available = staged.map((entry) => entry.iso);
 
   const retrievedAt = new Date().toISOString();
   const index = {
@@ -266,12 +282,13 @@ export async function buildTrade() {
     available,
     bilateralEntries: bilateralPartners,
   };
-  await fs.writeFile(path.join(OUT_DIR, 'index.json'), JSON.stringify(index));
+  await writeJsonAtomic(path.join(OUT_DIR, 'index.json'), index);
   log(`wrote ${written} country trade files (${bilateralPartners} reporter-partner flow entries) + index.json`);
   log(`sample: TUR exports to DEU = ${records.get('TUR')?.exports?.DEU ?? 'n/a'} · TUR imports from DEU = ${records.get('TUR')?.imports?.DEU ?? 'n/a'}`);
   return index;
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  await buildTrade();
+  const { preserved } = await preserveOnFailure('UN Comtrade trade flows', path.join(OUT_DIR, 'index.json'), () => buildTrade());
+  if (preserved) log('keeping the previous trade vintage; the refresh continues without new Comtrade data');
 }

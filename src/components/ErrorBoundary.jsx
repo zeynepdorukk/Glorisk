@@ -1,6 +1,7 @@
 import { Component } from 'react';
 import { AlertTriangle } from 'lucide-react';
 import { I18nContext } from '../i18n.jsx';
+import { reportError } from '../lib/errorReporter.js';
 
 /** Keeps a rendering failure in one panel from blanking the whole map. */
 export default class ErrorBoundary extends Component {
@@ -12,6 +13,10 @@ export default class ErrorBoundary extends Component {
 
   static getDerivedStateFromError(error) {
     return { error };
+  }
+
+  componentDidCatch(error, info) {
+    reportError(error, { componentStack: info?.componentStack ?? '' });
   }
 
   render() {

@@ -1,24 +1,57 @@
 /**
  * Loads the static datasets produced by the ETL pipeline. Every payload is
  * fetched at most once per session and shared between components.
+ * Payloads with a shared schema (src/lib/datasetSchemas.js) are
+ * validated before they reach the UI; a violation is reported and
+ * treated like a failed fetch rather than rendering bad data.
  */
+
+import {
+  countriesFileSchema,
+  historyFileSchema,
+  metaFileSchema,
+  outlookFileSchema,
+  tradeFileSchema,
+  tradeIndexSchema,
+  validateDataset,
+} from './datasetSchemas.js';
+import { reportError } from './errorReporter.js';
 
 const asset = (file) => `${import.meta.env.BASE_URL}data/${file}`;
 
 const cache = new Map();
 
+function schemaFor(file) {
+  if (file === 'countries.json') return countriesFileSchema;
+  if (file === 'meta.json') return metaFileSchema;
+  if (file === 'outlook.json') return outlookFileSchema;
+  if (file === 'trade/index.json') return tradeIndexSchema;
+  if (file.startsWith('history/')) return historyFileSchema;
+  if (file.startsWith('trade/')) return tradeFileSchema;
+  return null;
+}
+
 async function loadJson(file) {
   if (!cache.has(file)) {
-    const promise = fetch(asset(file))
-      .then((res) => {
-        if (!res.ok) throw new Error(`${file}: ${res.status} ${res.statusText}`);
-        return res.json();
-      })
-      .catch((error) => {
-        // A failed fetch must not poison the cache for later retries.
-        cache.delete(file);
-        throw error;
-      });
+    const promise = (async () => {
+      const res = await fetch(asset(file));
+      if (!res.ok) throw new Error(`${file}: ${res.status} ${res.statusText}`);
+      const json = await res.json();
+      const schema = schemaFor(file);
+      if (schema) {
+        const { ok, issues } = validateDataset(schema, json);
+        if (!ok) {
+          const error = new Error(`${file}: schema validation failed: ${issues.slice(0, 3).join('; ')}`);
+          reportError(error, { file, issues: issues.slice(0, 5) });
+          throw error;
+        }
+      }
+      return json;
+    })().catch((error) => {
+      // A failed fetch must not poison the cache for later retries.
+      cache.delete(file);
+      throw error;
+    });
     cache.set(file, promise);
   }
   return cache.get(file);

@@ -8,7 +8,10 @@ async function getJson(url, { attempts = 4 } = {}) {
   let lastError;
   for (let attempt = 1; attempt <= attempts; attempt += 1) {
     try {
-      const res = await fetch(url, { headers: { accept: 'application/json' } });
+      const res = await fetch(url, {
+        headers: { accept: 'application/json', 'user-agent': 'Glorisk data pipeline (https://github.com/zeynepdorukk/Glorisk)' },
+        signal: AbortSignal.timeout(60_000),
+      });
       const text = await res.text();
       if (!text.trimStart().startsWith('[') && !text.trimStart().startsWith('{')) {
         throw new Error(`non-JSON response (${res.status})`);

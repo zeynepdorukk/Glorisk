@@ -11,6 +11,13 @@ import { fileURLToPath } from 'node:url';
 import { ECONOMIC_INDICATORS, GOVERNANCE_INDICATORS } from '../../src/lib/riskModel.js';
 import { parseEuDutyRate } from '../../src/lib/dutyRate.js';
 import { outlookValue } from '../../src/lib/outlook.js';
+import {
+  countriesFileSchema,
+  metaFileSchema,
+  outlookFileSchema,
+  tradeIndexSchema,
+  validateDataset,
+} from '../../src/lib/datasetSchemas.js';
 import { hasCoordinates } from '../../src/lib/mapData.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
@@ -31,6 +38,17 @@ const [countriesFile, meta, geometry] = await Promise.all([
   readJson('meta.json'),
   readJson('world.geo.json'),
 ]);
+
+// Structural contracts first: a payload that does not match the
+// shared schema (src/lib/datasetSchemas.js, also enforced by the
+// browser data client) never reaches the semantic checks below.
+for (const [label, schema, payload] of [
+  ['countries.json', countriesFileSchema, countriesFile],
+  ['meta.json', metaFileSchema, meta],
+]) {
+  const { ok, issues } = validateDataset(schema, payload);
+  check(ok, `${label} schema violations: ${issues.slice(0, 5).join('; ')}`);
+}
 
 const countries = countriesFile.countries ?? [];
 const scored = countries.filter((country) => country.total !== null);
@@ -232,6 +250,10 @@ check(parseEuDutyRate(euWine?.[2]).adValorem === null, 'euTariffs.json: CN 22051
 // WEO edition, and cover enough countries to be useful.
 
 const outlook = await readJson('outlook.json');
+{
+  const { ok, issues } = validateDataset(outlookFileSchema, outlook);
+  check(ok, `outlook.json schema violations: ${issues.slice(0, 5).join('; ')}`);
+}
 const outlookCountries = outlook.countries ?? {};
 const outlookIds = Object.keys(outlookCountries);
 check(Boolean(outlook.generatedAt) && Number.isFinite(Date.parse(outlook.generatedAt)), 'outlook.json is missing a valid generatedAt');
@@ -270,6 +292,10 @@ check(outlookGdp !== null && outlookGdp > 1000, 'outlook.json: Germany GDP level
 
 const TRADE_DIR = path.join(DATA_DIR, 'trade');
 const tradeIndex = await readJson('trade/index.json');
+{
+  const { ok, issues } = validateDataset(tradeIndexSchema, tradeIndex);
+  check(ok, `trade/index.json schema violations: ${issues.slice(0, 5).join('; ')}`);
+}
 check(Boolean(tradeIndex.generatedAt) && Number.isFinite(Date.parse(tradeIndex.generatedAt)), 'trade/index.json is missing a valid generatedAt');
 check(/UN Comtrade/i.test(tradeIndex.source?.name ?? ''), 'trade/index.json is missing the UN Comtrade source name');
 check(/^https:\/\//.test(tradeIndex.source?.url ?? ''), 'trade/index.json is missing the UN Comtrade source url');

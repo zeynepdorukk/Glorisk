@@ -13,11 +13,11 @@
  * verify.mjs refuses to publish an empty or malformed export.
  */
 
-import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { parseDutyRate } from '../../src/lib/dutyRate.js';
+import { preserveOnFailure, writeJsonAtomic } from './resilient.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const OUT_FILE = path.join(ROOT, 'public', 'data', 'hts.json');
@@ -39,7 +39,10 @@ async function fetchExport({ attempts = 4 } = {}) {
   let lastError;
   for (let attempt = 1; attempt <= attempts; attempt += 1) {
     try {
-      const res = await fetch(EXPORT_URL, { headers: { accept: 'application/json' } });
+      const res = await fetch(EXPORT_URL, {
+        headers: { accept: 'application/json', 'user-agent': 'Glorisk data pipeline (https://github.com/zeynepdorukk/Glorisk)' },
+        signal: AbortSignal.timeout(120_000),
+      });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const json = await res.json();
       if (!Array.isArray(json) || json.length === 0) throw new Error('empty export');
@@ -97,11 +100,11 @@ export async function buildHts() {
     source: HTS_SOURCE,
     entries,
   };
-  await fs.mkdir(path.dirname(OUT_FILE), { recursive: true });
-  await fs.writeFile(OUT_FILE, JSON.stringify(payload));
+  await writeJsonAtomic(OUT_FILE, payload);
   log(`wrote ${entries.length} tariff lines to public/data/hts.json`);
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  await buildHts();
+  const { preserved } = await preserveOnFailure('USITC HTS tariffs', OUT_FILE, () => buildHts());
+  if (preserved) log('keeping the previous hts.json vintage; the refresh continues without new US tariff lines');
 }

@@ -16,6 +16,7 @@ import { withCoordinateFallbacks } from './coordinates.mjs';
 import { displayName } from './displayNames.mjs';
 import { buildDiagnostics } from './diagnostics.mjs';
 import { buildValidation } from './validation.mjs';
+import { writeJsonAtomic } from './resilient.mjs';
 import {
   ECONOMIC_INDICATORS,
   GOVERNANCE_INDICATORS,
@@ -191,19 +192,30 @@ async function main() {
       `weight sensitivity median rho=${diagnostics.weightSensitivity?.median}`,
   );
 
-  const validation = await buildValidation(countries, { maxYear: CURRENT_YEAR });
+  // Validation sources (OWID) are checks on the score, not inputs to
+  // it: their outage must not abort the whole dataset refresh. Fall
+  // back to the previous run's published validation results.
+  let validation;
+  try {
+    validation = await buildValidation(countries, { maxYear: CURRENT_YEAR });
+  } catch (error) {
+    log(`validation sources failed (${error.message}); preserving previous validation results from meta.json`);
+    const previousMeta = JSON.parse(await fs.readFile(path.join(OUT_DIR, 'meta.json'), 'utf8'));
+    if (!previousMeta.validation?.convergent?.length) throw error;
+    validation = previousMeta.validation;
+  }
   const summarise = (checks) => checks.map((check) => `${check.label}=${check.rho}`).join(' ');
   log(`validation convergent: ${summarise(validation.convergent)}`);
   log(`validation criterion: ${summarise(validation.criterion)}`);
 
   await fs.mkdir(HISTORY_DIR, { recursive: true });
-  await fs.writeFile(
-    path.join(OUT_DIR, 'countries.json'),
-    JSON.stringify({ generatedAt: new Date().toISOString(), countries }),
-  );
-  await fs.writeFile(
+  await writeJsonAtomic(path.join(OUT_DIR, 'countries.json'), {
+    generatedAt: new Date().toISOString(),
+    countries,
+  });
+  await writeJsonAtomic(
     path.join(OUT_DIR, 'meta.json'),
-    JSON.stringify({
+    {
       generatedAt: new Date().toISOString(),
       yearRange: [FROM_YEAR, CURRENT_YEAR],
       countryCount: countries.length,
@@ -216,11 +228,11 @@ async function main() {
         { name: 'World Bank Open Data', url: 'https://data.worldbank.org', description: 'Macro-economic indicators.' },
         { name: 'Worldwide Governance Indicators', url: 'https://www.worldbank.org/en/publication/worldwide-governance-indicators', description: 'Governance scores, regions and income groups.' },
       ],
-    }),
+    },
   );
 
   await Promise.all(
-    [...histories].map(([iso3, history]) => fs.writeFile(path.join(HISTORY_DIR, `${iso3}.json`), JSON.stringify(history))),
+    [...histories].map(([iso3, history]) => writeJsonAtomic(path.join(HISTORY_DIR, `${iso3}.json`), history)),
   );
 
   log(`wrote ${countries.length} country records to public/data`);
