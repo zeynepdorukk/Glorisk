@@ -344,6 +344,13 @@ country is locatable on the map, and that the indicator definitions in
 `meta.json` still match the model. A World Bank outage fails the job instead of
 publishing a half-empty map.
 
+The target architecture for the three-product platform (Glo Risk,
+Profit AI, Commerce AI on Supabase + Cloudflare, with a TypeScript
+modular monolith and a provider-agnostic AI layer) and its phased
+roadmap live in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and
+[docs/PRODUCT_ROADMAP.md](docs/PRODUCT_ROADMAP.md). The section above
+describes the system as built today.
+
 ## Interface notes
 
 - Selection, band filter and pillar blend all live in the URL:
