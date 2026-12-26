@@ -3,6 +3,7 @@ import { z } from 'zod';
 const configSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   PORT: z.coerce.number().int().positive().default(8787),
+  DATABASE_URL: z.string().min(1).optional(),
   SUPABASE_URL: z.string().url().optional(),
   SUPABASE_JWT_SECRET: z.string().min(1).optional(),
   ALLOW_DEV_AUTH: z.literal('1').optional(),
@@ -15,6 +16,8 @@ const configSchema = z.object({
 export interface ServerConfig {
   nodeEnv: string;
   port: number;
+  /** Postgres connection string (Supabase pooler). Server-side only. */
+  databaseUrl?: string;
   supabaseUrl?: string;
   supabaseJwtSecret?: string;
   /** Dev header auth. Forced off in production regardless of env. */
@@ -35,6 +38,7 @@ export function loadConfig(
   return {
     nodeEnv: parsed.NODE_ENV,
     port: parsed.PORT,
+    databaseUrl: parsed.DATABASE_URL,
     supabaseUrl: parsed.SUPABASE_URL?.replace(/\/$/, ''),
     supabaseJwtSecret: parsed.SUPABASE_JWT_SECRET,
     allowDevAuth: parsed.ALLOW_DEV_AUTH === '1' && parsed.NODE_ENV !== 'production',

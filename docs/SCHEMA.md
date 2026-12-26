@@ -10,7 +10,8 @@ project** (Phase 1, 2026-12-26). Decisions and rationale:
 | File | Contents |
 |---|---|
 | `supabase/migrations/20261226120000_core_schema.sql` | Types, 28 tables, constraints, indexes, `updated_at`/audit/transition triggers, `handle_new_user` |
-| `supabase/migrations/20261226120100_rls_policies.sql` | RLS helpers (`is_org_member`, `has_org_role`, `shares_org_with`), 84 policies, grants |
+| `supabase/migrations/20261226120100_rls_policies.sql` | RLS helpers (`is_org_member`, `has_org_role`, `shares_org_with`), policies, grants |
+| `supabase/migrations/20261226120200_imports_and_constraints.sql` | `imports` history table + policies, audit-insert policy, cost/inventory natural-key unique indexes |
 | `supabase/tests/_local_stubs.sql` | Vanilla-Postgres-only stub `auth` schema + roles for local validation. **Never run on hosted Supabase.** |
 | `supabase/tests/schema_validation.sql` | Persona assertions (owner/analyst/viewer/anon) |
 | `supabase/tests/run-validation.mjs` | PGlite harness — `npm run test:schema` |
@@ -94,7 +95,11 @@ optionally pinned to a `dataset_version_id`) · `reports` (R2
 `storage_bucket`+`storage_key`, `ready` requires a key) · `actions`
 (approval workflow above) · `audit_log` · `jobs` (Postgres-backed
 queue from ADR-009: `queued` partial index on `run_after`, attempts
-capped by check constraint; only `service_role` writes jobs).
+capped by check constraint; only `service_role` writes jobs) ·
+`imports` (persisted import history: dataset/mode/preview hash,
+mapping, row counts, imported counts, and every invalid/duplicate
+row as jsonb; `unique(org_id, preview_id)` plus the claim row lock
+serialize concurrent confirmations of the same preview).
 
 ## Integrity highlights
 
@@ -115,8 +120,8 @@ capped by check constraint; only `service_role` writes jobs).
 npm run test:schema   # PGlite (real Postgres, in-process)
 ```
 
-Runs stubs → both migrations → persona assertions and currently
-passes: **28 public tables, 84 RLS policies**. Assertions cover
+Runs stubs → all migrations → persona assertions and currently
+passes: **29 public tables, 89 RLS policies**. Assertions cover
 cross-org invisibility (0-row updates), viewer/analyst write denial,
 admin-only deletes and audit visibility, SKU/check-constraint
 violations, the full action lifecycle with trigger-stamped decider,

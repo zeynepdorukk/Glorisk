@@ -198,6 +198,28 @@ export interface ActionRecord {
   updatedAt: string;
 }
 
+export type ImportStatus = 'previewed' | 'completed' | 'failed';
+
+export interface ImportRecord {
+  id: string;
+  orgId: string;
+  createdBy: string | null;
+  dataset: string;
+  mode: 'strict' | 'partial';
+  previewId: string;
+  mapping: Record<string, unknown>;
+  totalRows: number;
+  validCount: number;
+  invalidCount: number;
+  duplicateCount: number;
+  importedCounts: Record<string, number>;
+  errors: unknown[];
+  duplicates: unknown[];
+  status: ImportStatus;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface AuditEntry {
   id: string;
   orgId: string | null;
@@ -365,6 +387,38 @@ export interface GlobalRepo {
   searchTariffs(input: { regime: 'hts' | 'eu'; query: string; limit: number }): Promise<TariffLineResult[]>;
 }
 
+export interface ImportClaimInput {
+  orgId: string;
+  createdBy: string | null;
+  dataset: string;
+  mode: 'strict' | 'partial';
+  previewId: string;
+  mapping: Record<string, unknown>;
+  totalRows: number;
+  validCount: number;
+  invalidCount: number;
+  duplicateCount: number;
+}
+
+export interface ImportsRepo {
+  /**
+   * Claims a preview for confirmation: inserts the import-history row
+   * or, when the row exists, locks/reuses it. Throws conflict when
+   * the preview was already completed. Safe to call inside the
+   * surrounding transaction (Postgres locks the row FOR UPDATE).
+   */
+  claim(input: ImportClaimInput): Promise<ImportRecord>;
+  /** Records a rejected confirmation (strict-mode failures) durably. */
+  recordFailed(input: ImportClaimInput & { errors: unknown[]; duplicates: unknown[] }): Promise<ImportRecord>;
+  markCompleted(
+    orgId: string,
+    importId: string,
+    result: { importedCounts: Record<string, number>; errors: unknown[]; duplicates: unknown[] },
+  ): Promise<ImportRecord | null>;
+  getByPreviewId(orgId: string, previewId: string): Promise<ImportRecord | null>;
+  listByOrg(orgId: string, limit?: number): Promise<ImportRecord[]>;
+}
+
 export interface StorageAdapter {
   put(key: string, bytes: Uint8Array): Promise<void>;
   get(key: string): Promise<Uint8Array | null>;
@@ -377,6 +431,13 @@ export interface Repositories {
   reports: ReportRepo;
   actions: ActionRepo;
   audit: AuditRepo;
+  imports: ImportsRepo;
   global: GlobalRepo;
   storage: StorageAdapter;
+  /**
+   * Runs fn with repositories bound to one atomic transaction.
+   * Postgres joins the ambient transaction; memory is a pass-through
+   * (no rollback — documented limitation of the in-memory adapter).
+   */
+  transaction<T>(fn: (repos: Repositories) => Promise<T>): Promise<T>;
 }

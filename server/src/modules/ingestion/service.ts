@@ -46,6 +46,7 @@ export interface DuplicateIssue {
 interface PreparedRow {
   rowNumber: number;
   value: NormalizedRow;
+  raw: Record<string, string>;
   productId?: string;
   variantId?: string;
 }
@@ -158,7 +159,7 @@ async function prepareImport(
       continue;
     }
     seenInFile.set(key, row.lineNumber);
-    candidates.push({ rowNumber: row.lineNumber, value });
+    candidates.push({ rowNumber: row.lineNumber, value, raw });
   }
 
   // Reference resolution + against-database duplicate detection.
@@ -166,8 +167,7 @@ async function prepareImport(
   for (const candidate of candidates) {
     const resolved = await resolveReferences(repos, orgId, kind, candidate);
     if ('error' in resolved) {
-      const raw: Record<string, string> = {};
-      errors.push({ rowNumber: candidate.rowNumber, errors: [resolved.error], row: raw });
+      errors.push({ rowNumber: candidate.rowNumber, errors: [resolved.error], row: candidate.raw });
       continue;
     }
     if ('duplicateKey' in resolved) {
@@ -322,7 +322,27 @@ export async function confirmImport(
       expectedPreviewId: prepared.previewId,
     });
   }
+  const importMeta = {
+    orgId,
+    createdBy: actorUserId,
+    dataset: kind,
+    mode,
+    previewId: prepared.previewId,
+    mapping: prepared.mapping,
+    totalRows: prepared.totalRows,
+    validCount: prepared.candidates.length,
+    invalidCount: prepared.errors.length,
+    duplicateCount: prepared.duplicates.length,
+  };
+
   if (mode === 'strict' && prepared.errors.length > 0) {
+    // Persist the rejected attempt (with every invalid row) before
+    // refusing, in its own transaction so the record survives.
+    await repos.imports.recordFailed({
+      ...importMeta,
+      errors: prepared.errors as unknown[],
+      duplicates: prepared.duplicates as unknown[],
+    });
     throw unprocessable('Import contains invalid rows; fix them or confirm with mode=partial', {
       errors: prepared.errors,
       duplicates: prepared.duplicates,
@@ -333,7 +353,14 @@ export async function confirmImport(
   const bump = (key: string) => {
     imported[key] = (imported[key] ?? 0) + 1;
   };
-  const catalog = repos.catalog;
+
+  // All writes plus the import-history completion run in ONE
+  // transaction. The claim locks the import row (Postgres) so a
+  // concurrent confirm of the same preview cannot double-import:
+  // the loser blocks, then sees the completed status and conflicts.
+  await repos.transaction(async (txRepos) => {
+    const catalog = txRepos.catalog;
+    const importRow = await txRepos.imports.claim(importMeta);
 
   switch (kind) {
     case 'products': {
@@ -458,12 +485,18 @@ export async function confirmImport(
     }
   }
 
-  await repos.audit.append({
-    orgId,
-    actorUserId,
-    action: 'import.completed',
-    entityType: 'imports',
-    entityId: null,
+    await txRepos.imports.markCompleted(orgId, importRow.id, {
+      importedCounts: imported,
+      errors: prepared.errors,
+      duplicates: prepared.duplicates,
+    });
+    await txRepos.audit.append({
+      orgId,
+      actorUserId,
+      action: 'import.completed',
+      entityType: 'imports',
+      entityId: importRow.id,
+    });
   });
 
   return {

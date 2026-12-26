@@ -9,10 +9,13 @@ import { serve } from '@hono/node-server';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import postgres from 'postgres';
+
 import { createApp } from './app.js';
 import { loadConfig } from './config.js';
 import { FileGlobalRepo } from './db/fileGlobal.js';
 import { createMemoryRepositories } from './db/memory.js';
+import { createPgRepositories } from './db/pg.js';
 import { createLogger } from './logger.js';
 
 const log = createLogger();
@@ -20,8 +23,18 @@ const config = loadConfig();
 
 const serverSrcDir = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(serverSrcDir, '../..');
-const repos = createMemoryRepositories(new FileGlobalRepo(path.join(repoRoot, 'public', 'data')));
-const app = createApp({ config, repos, log });
+const baseRepos = createMemoryRepositories(new FileGlobalRepo(path.join(repoRoot, 'public', 'data')));
+
+// With DATABASE_URL set, authenticated requests run against
+// persistent Postgres repositories bound to the caller's identity
+// (RLS-enforced); anonymous/public reads keep the file datasets.
+const sql = config.databaseUrl ? postgres(config.databaseUrl, { max: 5 }) : null;
+const app = createApp({
+  config,
+  repos: baseRepos,
+  log,
+  createReposForRequest: sql ? (principal) => createPgRepositories(sql, principal.userId, baseRepos) : undefined,
+});
 
 serve({ fetch: app.fetch, port: config.port }, (info) => {
   log.info('glorisk api listening', { port: info.port, aiProvider: config.aiProvider, devAuth: config.allowDevAuth });

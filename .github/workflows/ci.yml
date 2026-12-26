@@ -26,3 +26,4 @@ jobs:
           npm --prefix server ci
           npm --prefix server run typecheck
           npm --prefix server test
+          npm --prefix server run test:integration

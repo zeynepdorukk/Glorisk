@@ -21,6 +21,7 @@ const files = [
   'supabase/tests/_local_stubs.sql',
   'supabase/migrations/20261226120000_core_schema.sql',
   'supabase/migrations/20261226120100_rls_policies.sql',
+  'supabase/migrations/20261226120200_imports_and_constraints.sql',
   'supabase/tests/schema_validation.sql',
 ];
 

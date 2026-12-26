@@ -62,9 +62,24 @@ Limits: 2 MB / 5,000 rows per file. See
 
 ## Status
 
-Repositories are in-memory for tenant data (tests + local dev) and
-file-backed for global datasets (`public/data`), behind the
-interfaces in `src/db/types.ts`. Swapping in Supabase/Postgres and
-R2 adapters is a wiring change in `src/index.ts`, not a rewrite.
+Repositories sit behind the interfaces in `src/db/types.ts` with two
+adapters: in-memory (tests + local dev, always available) and
+Postgres (`src/db/pg.ts`, enabled when `DATABASE_URL` is set).
+Postgres tenant operations run in transactions that set the JWT
+claims and `SET LOCAL ROLE authenticated`, so RLS — not just
+application filters — enforces org isolation; confirmed imports run
+in one transaction that claims the import-history row, writes all
+rows, and records every invalid/duplicate row. Analyses, reports,
+actions and storage still fall back to memory in the Postgres
+wiring until their adapters land. Global datasets read from
+Postgres tables when bound to a user, else from `public/data`.
+
+Run the Postgres integration suite (PGlite over TCP, includes a
+full engine restart on the same dataDir):
+
+```bash
+npm run test:integration
+```
+
 Shopify OAuth and PDF rendering return structured 501s until their
 Phase 3/2 pieces land — no fake success states.

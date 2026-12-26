@@ -13,7 +13,7 @@ import { Hono } from 'hono';
 
 import { attachOrgContext, attachPrincipal } from './auth/middleware.js';
 import type { ServerConfig } from './config.js';
-import type { AppVariables } from './context.js';
+import type { AppVariables, Principal } from './context.js';
 import type { Repositories } from './db/types.js';
 import { AppError, notFound } from './errors.js';
 import { createLogger, type Logger } from './logger.js';
@@ -34,6 +34,12 @@ export interface AppDeps {
   repos: Repositories;
   ai?: AiProvider;
   log?: Logger;
+  /**
+   * Builds per-request repositories bound to the caller's identity
+   * (Postgres adapter in production wiring). When absent, the
+   * singleton `repos` serves every request (memory/file adapters).
+   */
+  createReposForRequest?: (principal: Principal) => Repositories;
 }
 
 export function createApp(deps: AppDeps): Hono<AppEnv> {
@@ -64,6 +70,12 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
   });
 
   app.use('*', attachPrincipal);
+  app.use('*', async (c, next) => {
+    if (deps.createReposForRequest && c.var.principal) {
+      c.set('repos', deps.createReposForRequest(c.var.principal));
+    }
+    await next();
+  });
   app.use('/v1/orgs/:orgId', attachOrgContext);
   app.use('/v1/orgs/:orgId/*', attachOrgContext);
 

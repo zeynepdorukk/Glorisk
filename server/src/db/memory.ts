@@ -7,6 +7,7 @@
  * behind the same interfaces (see db/types.ts).
  */
 
+import { conflict } from '../errors.js';
 import type {
   ActionRecord,
   ActionRepo,
@@ -19,6 +20,9 @@ import type {
   CostComponent,
   FinancialLineRecord,
   GlobalRepo,
+  ImportClaimInput,
+  ImportRecord,
+  ImportsRepo,
   InventorySnapshot,
   Listing,
   OrderLineRecord,
@@ -29,6 +33,7 @@ import type {
   Organization,
   Product,
   ProductVariant,
+  Repositories,
   ReportRecord,
   ReportRepo,
   SalesChannel,
@@ -108,6 +113,9 @@ class MemoryCatalog implements CatalogRepo {
   financialLines = new Map<string, FinancialLineRecord>();
 
   async createProduct(p: Omit<Product, 'id' | 'createdAt' | 'updatedAt'>) {
+    if (p.sku && [...this.products.values()].some((x) => x.orgId === p.orgId && x.sku === p.sku)) {
+      throw conflict(`SKU ${p.sku} already exists in this organization`);
+    }
     const ts = nowIso();
     const product: Product = { ...p, id: newId(), createdAt: ts, updatedAt: ts };
     this.products.set(product.id, product);
@@ -331,16 +339,98 @@ export class MemoryStorage implements StorageAdapter {
   }
 }
 
+class MemoryImports implements ImportsRepo {
+  items = new Map<string, ImportRecord>();
+
+  private find(orgId: string, previewId: string) {
+    return [...this.items.values()].find((i) => i.orgId === orgId && i.previewId === previewId) ?? null;
+  }
+
+  async claim(input: ImportClaimInput): Promise<ImportRecord> {
+    const existing = this.find(input.orgId, input.previewId);
+    if (existing) {
+      if (existing.status === 'completed') throw conflict('Import preview already confirmed');
+      Object.assign(existing, { ...input, status: 'previewed' as const, updatedAt: nowIso() });
+      return existing;
+    }
+    const ts = nowIso();
+    const record: ImportRecord = {
+      ...input,
+      id: newId(),
+      status: 'previewed',
+      importedCounts: {},
+      errors: [],
+      duplicates: [],
+      createdAt: ts,
+      updatedAt: ts,
+    };
+    this.items.set(record.id, record);
+    return record;
+  }
+
+  async recordFailed(input: ImportClaimInput & { errors: unknown[]; duplicates: unknown[] }): Promise<ImportRecord> {
+    const existing = this.find(input.orgId, input.previewId);
+    if (existing?.status === 'completed') throw conflict('Import preview already confirmed');
+    const ts = nowIso();
+    if (existing) {
+      Object.assign(existing, { ...input, status: 'failed' as const, updatedAt: ts });
+      return existing;
+    }
+    const record: ImportRecord = {
+      ...input,
+      id: newId(),
+      status: 'failed',
+      importedCounts: {},
+      createdAt: ts,
+      updatedAt: ts,
+    };
+    this.items.set(record.id, record);
+    return record;
+  }
+
+  async markCompleted(
+    orgId: string,
+    importId: string,
+    result: { importedCounts: Record<string, number>; errors: unknown[]; duplicates: unknown[] },
+  ) {
+    const found = this.items.get(importId);
+    if (!found || found.orgId !== orgId) return null;
+    found.status = 'completed';
+    found.importedCounts = result.importedCounts;
+    found.errors = result.errors;
+    found.duplicates = result.duplicates;
+    found.updatedAt = nowIso();
+    return found;
+  }
+
+  async getByPreviewId(orgId: string, previewId: string) {
+    return this.find(orgId, previewId);
+  }
+
+  async listByOrg(orgId: string, limit = 100) {
+    return [...this.items.values()]
+      .filter((i) => i.orgId === orgId)
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+      .slice(0, limit);
+  }
+}
+
 /** Bundle of in-memory repos used by tests and local development. */
-export function createMemoryRepositories(global: GlobalRepo) {
-  return {
+export function createMemoryRepositories(global: GlobalRepo): Repositories {
+  const repos: Repositories = {
     orgs: new MemoryOrgs(),
     catalog: new MemoryCatalog(),
     analyses: new MemoryAnalyses(),
     reports: new MemoryReports(),
     actions: new MemoryActions(),
     audit: new MemoryAudit(),
+    imports: new MemoryImports(),
     global,
     storage: new MemoryStorage(),
+    // In-memory adapter has no transaction log to roll back; the
+    // callback receives the same repositories. Atomicity guarantees
+    // apply to the Postgres adapter.
+    transaction: async (fn) => fn(repos),
   };
+  return repos;
 }
