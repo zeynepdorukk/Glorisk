@@ -36,6 +36,30 @@ Production auth expects a Supabase Bearer JWT (JWKS preferred,
 | `AI_PROVIDER` | `auto` \| `openai` \| `fake` |
 | `ENCRYPTION_KEY` | Base64 32-byte AES-GCM key for marketplace credentials |
 
+## CSV ingestion (Profit AI foundation)
+
+Org-scoped, analyst-only workflow — nothing is written until the
+confirm step, and invalid rows are always reported, never dropped:
+
+- `GET /v1/orgs/:orgId/imports/datasets` — dataset definitions
+  (products, variants, costs, inventory, sales) with canonical fields.
+- `POST /v1/orgs/:orgId/imports/preview` `{dataset, csvText, mapping?}`
+  — parses the CSV, auto-suggests column mapping from header aliases
+  (overridable per request), validates every row, resolves
+  product/variant references, and detects duplicates (in-file and
+  against the database). Returns counts, per-row errors with line
+  numbers, duplicates, and a `previewId` hash.
+- `POST /v1/orgs/:orgId/imports/confirm`
+  `{dataset, csvText, mapping?, previewId, mode}` — recomputes the
+  preview server-side and requires the previewId to match.
+  `mode=strict` (default) writes nothing while any row is invalid;
+  `mode=partial` imports valid rows and returns every error and
+  duplicate in the response. Sales rows group into orders with
+  commission/shipping/refund financial lines.
+
+Limits: 2 MB / 5,000 rows per file. See
+`src/modules/ingestion/datasets.ts` for canonical columns and aliases.
+
 ## Status
 
 Repositories are in-memory for tenant data (tests + local dev) and

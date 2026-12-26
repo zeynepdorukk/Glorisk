@@ -97,6 +97,50 @@ export interface Listing {
   updatedAt: string;
 }
 
+export interface InventorySnapshot {
+  id: string;
+  orgId: string;
+  variantId: string;
+  quantityOnHand: number;
+  unitCostSnapshot: number | null;
+  capturedAt: string;
+}
+
+export interface OrderRecord {
+  id: string;
+  orgId: string;
+  channelId: string | null;
+  /** Provenance for CSV-ingested sales without a connected channel. */
+  channelKind: string | null;
+  externalOrderId: string;
+  orderedAt: string;
+  currency: string;
+  totalAmount: number | null;
+  createdAt: string;
+}
+
+export interface OrderLineRecord {
+  id: string;
+  orgId: string;
+  orderId: string;
+  productId: string | null;
+  variantId: string | null;
+  externalSku: string | null;
+  quantity: number;
+  unitPrice: number;
+  createdAt: string;
+}
+
+export interface FinancialLineRecord {
+  id: string;
+  orgId: string;
+  orderLineId: string;
+  type: 'commission' | 'payment_fee' | 'shipping' | 'refund' | 'discount' | 'other';
+  amount: number;
+  currency: string;
+  occurredAt: string;
+}
+
 export type AnalysisStatus = 'draft' | 'finalized' | 'archived';
 
 export interface Analysis {
@@ -259,6 +303,29 @@ export interface CatalogRepo {
   getListing(orgId: string, listingId: string): Promise<Listing | null>;
   listListings(orgId: string): Promise<Listing[]>;
   updateListing(orgId: string, listingId: string, patch: Partial<Listing>): Promise<Listing | null>;
+  findProductBySku(orgId: string, sku: string): Promise<Product | null>;
+  findVariantBySku(orgId: string, sku: string): Promise<ProductVariant | null>;
+  createInventorySnapshot(s: Omit<InventorySnapshot, 'id'>): Promise<InventorySnapshot>;
+  listInventorySnapshots(orgId: string, variantId: string): Promise<InventorySnapshot[]>;
+  findOrderByExternalId(orgId: string, externalOrderId: string): Promise<OrderRecord | null>;
+  /**
+   * Lines carry a caller-chosen temporary `id`; financial rows refer
+   * to it via orderLineId and repositories replace it with the real
+   * generated id on write.
+   */
+  createOrderWithLines(
+    order: Omit<OrderRecord, 'id' | 'createdAt'>,
+    lines: (Omit<OrderLineRecord, 'orgId' | 'createdAt'>)[],
+    financials: Omit<FinancialLineRecord, 'id' | 'orgId'>[],
+  ): Promise<OrderRecord>;
+  appendOrderLines(
+    orgId: string,
+    orderId: string,
+    lines: (Omit<OrderLineRecord, 'orgId' | 'createdAt'>)[],
+    financials: Omit<FinancialLineRecord, 'id' | 'orgId'>[],
+  ): Promise<void>;
+  listOrderLines(orgId: string, orderId: string): Promise<OrderLineRecord[]>;
+  listFinancialLines(orgId: string, orderLineId: string): Promise<FinancialLineRecord[]>;
 }
 
 export interface AnalysisRepo {

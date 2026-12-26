@@ -23,6 +23,7 @@ import { approvalRoutes } from './modules/approvals/routes.js';
 import { commerceRoutes } from './modules/commerce/routes.js';
 import { gloriskRoutes } from './modules/glorisk/routes.js';
 import { identityRoutes } from './modules/identity/routes.js';
+import { ingestionRoutes } from './modules/ingestion/routes.js';
 import { profitRoutes } from './modules/profit/routes.js';
 import { reportRoutes } from './modules/reports/routes.js';
 
@@ -77,6 +78,7 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
   app.route('/v1', approvalRoutes());
   app.route('/v1', aiRoutes());
   app.route('/v1', reportRoutes());
+  app.route('/v1', ingestionRoutes());
 
   app.notFound(() => {
     throw notFound('Route');

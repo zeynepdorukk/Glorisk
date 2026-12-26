@@ -17,8 +17,12 @@ import type {
   AuditRepo,
   CatalogRepo,
   CostComponent,
+  FinancialLineRecord,
   GlobalRepo,
+  InventorySnapshot,
   Listing,
+  OrderLineRecord,
+  OrderRecord,
   Membership,
   OrgRepo,
   OrgRole,
@@ -98,6 +102,10 @@ class MemoryCatalog implements CatalogRepo {
   costs = new Map<string, CostComponent>();
   channels = new Map<string, SalesChannel>();
   listings = new Map<string, Listing>();
+  inventory = new Map<string, InventorySnapshot>();
+  orders = new Map<string, OrderRecord>();
+  orderLines = new Map<string, OrderLineRecord>();
+  financialLines = new Map<string, FinancialLineRecord>();
 
   async createProduct(p: Omit<Product, 'id' | 'createdAt' | 'updatedAt'>) {
     const ts = nowIso();
@@ -175,6 +183,61 @@ class MemoryCatalog implements CatalogRepo {
     if (!found) return null;
     Object.assign(found, patch, { id: found.id, orgId: found.orgId, updatedAt: nowIso() });
     return found;
+  }
+  async findProductBySku(orgId: string, sku: string) {
+    return [...this.products.values()].find((p) => p.orgId === orgId && p.sku === sku) ?? null;
+  }
+  async findVariantBySku(orgId: string, sku: string) {
+    return [...this.variants.values()].find((v) => v.orgId === orgId && v.sku === sku) ?? null;
+  }
+  async createInventorySnapshot(s: Omit<InventorySnapshot, 'id'>) {
+    const snapshot: InventorySnapshot = { ...s, id: newId() };
+    this.inventory.set(snapshot.id, snapshot);
+    return snapshot;
+  }
+  async listInventorySnapshots(orgId: string, variantId: string) {
+    return [...this.inventory.values()].filter((s) => s.orgId === orgId && s.variantId === variantId);
+  }
+  async findOrderByExternalId(orgId: string, externalOrderId: string) {
+    return [...this.orders.values()].find((o) => o.orgId === orgId && o.externalOrderId === externalOrderId) ?? null;
+  }
+  async createOrderWithLines(
+    order: Omit<OrderRecord, 'id' | 'createdAt'>,
+    lines: Omit<OrderLineRecord, 'orgId' | 'createdAt'>[],
+    financials: Omit<FinancialLineRecord, 'id' | 'orgId'>[],
+  ) {
+    const record: OrderRecord = { ...order, id: newId(), createdAt: nowIso() };
+    this.orders.set(record.id, record);
+    for (const line of lines) {
+      const lineRecord: OrderLineRecord = { ...line, id: newId(), orgId: record.orgId, orderId: record.id, createdAt: nowIso() };
+      this.orderLines.set(lineRecord.id, lineRecord);
+      for (const fin of financials.filter((f) => f.orderLineId === line.id)) {
+        const finRecord: FinancialLineRecord = { ...fin, id: newId(), orgId: record.orgId, orderLineId: lineRecord.id };
+        this.financialLines.set(finRecord.id, finRecord);
+      }
+    }
+    return record;
+  }
+  async appendOrderLines(
+    orgId: string,
+    orderId: string,
+    lines: Omit<OrderLineRecord, 'orgId' | 'createdAt'>[],
+    financials: Omit<FinancialLineRecord, 'id' | 'orgId'>[],
+  ) {
+    for (const line of lines) {
+      const lineRecord: OrderLineRecord = { ...line, id: newId(), orgId, orderId, createdAt: nowIso() };
+      this.orderLines.set(lineRecord.id, lineRecord);
+      for (const fin of financials.filter((f) => f.orderLineId === line.id)) {
+        const finRecord: FinancialLineRecord = { ...fin, id: newId(), orgId, orderLineId: lineRecord.id };
+        this.financialLines.set(finRecord.id, finRecord);
+      }
+    }
+  }
+  async listOrderLines(orgId: string, orderId: string) {
+    return [...this.orderLines.values()].filter((l) => l.orgId === orgId && l.orderId === orderId);
+  }
+  async listFinancialLines(orgId: string, orderLineId: string) {
+    return [...this.financialLines.values()].filter((f) => f.orgId === orgId && f.orderLineId === orderLineId);
   }
 }
 
