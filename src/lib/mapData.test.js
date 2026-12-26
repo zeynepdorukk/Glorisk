@@ -189,7 +189,10 @@ describe('mapData', () => {
   });
 
   it('keeps every real microstate marker individually hoverable at low zoom', () => {
-    expect(markers).toHaveLength(38);
+    // The microstate set grows as the World Bank scores more small
+    // states (38 in 2025 data, 39 after the next refresh); the
+    // invariant is the count floor plus the layout checks below.
+    expect(markers.length).toBeGreaterThanOrEqual(38);
     for (const zoom of [2, 3, 4, 5]) {
       const layout = layoutMarkerPositions(markers, zoom);
       expect(layout).toHaveLength(markers.length);

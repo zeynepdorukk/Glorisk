@@ -236,8 +236,10 @@ describe('mapLabels', () => {
   it('falls back cleanly when anchors are missing or malformed', () => {
     expect(labelAnchorsFromGeometry(null).size).toBe(0);
     expect(layoutCountryLabels([{ id: 'X', label: 'X', latitude: null, longitude: 1, area: 1 }], 2)).toEqual([]);
-    // Real dataset sanity: 180 polygons anchor, 38 microstates use their coordinates.
+    // Real dataset sanity: every loaded country either anchors to a
+    // polygon or falls back to its coordinates. The total grows as
+    // the dataset refreshes, so compare against the loaded set.
     const located = countries.filter((country) => anchors.has(country.id) || Number.isFinite(country.latitude));
-    expect(located).toHaveLength(210);
+    expect(located).toHaveLength(countries.length);
   });
 });
