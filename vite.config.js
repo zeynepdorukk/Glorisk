@@ -6,30 +6,13 @@ import react from '@vitejs/plugin-react'
 export default defineConfig(({ mode }) => ({
   // GitHub Pages serves this project under /Glorisk/. The dev server keeps the
   // root so that local URLs stay short.
+  // Do not add a manualChunks map here: forcing React and Recharts into
+  // separate named vendor chunks produced a circular chunk import (React used
+  // a helper exported by the chart chunk, which itself imported React) and
+  // blanked the production site. Rollup's automatic splitting keeps lazy
+  // views out of the entry chunk without creating that cycle; `npm run
+  // verify:bundle` guards the built asset graph.
   base: mode === 'production' ? '/Glorisk/' : '/',
-  build: {
-    rollupOptions: {
-      output: {
-        // Stable vendor chunks: React/Leaflet/Recharts change rarely,
-        // so returning visitors keep them cached while app code moves.
-        // Chart and map code are only reached via lazy views, so these
-        // chunks stay out of the first paint either way.
-        manualChunks(id) {
-          const normalized = id.replaceAll('\\', '/');
-          if (normalized.includes('node_modules/recharts/')) return 'vendor-charts';
-          if (normalized.includes('node_modules/leaflet/') || normalized.includes('node_modules/react-leaflet/')) return 'vendor-map';
-          if (
-            normalized.includes('node_modules/react-dom/') ||
-            normalized.includes('node_modules/react/') ||
-            normalized.includes('node_modules/scheduler/')
-          ) {
-            return 'vendor-react';
-          }
-          return undefined;
-        },
-      },
-    },
-  },
   plugins: [react()],
   resolve: {
     alias: {

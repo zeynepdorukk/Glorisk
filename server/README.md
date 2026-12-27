@@ -35,6 +35,7 @@ Production auth expects a Supabase Bearer JWT (JWKS preferred,
 | `OPENAI_API_KEY` / `OPENAI_MODEL` | AI provider (defaults to the deterministic fake when unset) |
 | `AI_PROVIDER` | `auto` \| `openai` \| `fake` |
 | `ENCRYPTION_KEY` | Base64 32-byte AES-GCM key for marketplace credentials |
+| `CORS_ORIGINS` | Comma-separated browser origins allowed to call the API (e.g. the Vite dev URL or the Pages site) |
 
 ## CSV ingestion (Profit AI foundation)
 
@@ -67,7 +68,11 @@ adapters: in-memory (tests + local dev, always available) and
 Postgres (`src/db/pg.ts`, enabled when `DATABASE_URL` is set).
 Postgres tenant operations run in transactions that set the JWT
 claims and `SET LOCAL ROLE authenticated`, so RLS — not just
-application filters — enforces org isolation; confirmed imports run
+application filters — enforces org isolation. Organization creation
+and invitation acceptance use the trusted connection path to write
+the first owner/membership atomically; membership role changes are
+also guarded by a database trigger (admins cannot grant or alter
+owner, and the last owner is preserved). Confirmed imports run
 in one transaction that claims the import-history row, writes all
 rows, and records every invalid/duplicate row. Analyses, reports,
 actions and storage still fall back to memory in the Postgres

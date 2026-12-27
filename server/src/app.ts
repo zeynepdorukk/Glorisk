@@ -10,6 +10,7 @@
  */
 
 import { Hono } from 'hono';
+import { cors } from 'hono/cors';
 
 import { attachOrgContext, attachPrincipal } from './auth/middleware.js';
 import type { ServerConfig } from './config.js';
@@ -68,6 +69,18 @@ export function createApp(deps: AppDeps): Hono<AppEnv> {
       orgId: c.req.param('orgId') ?? null,
     });
   });
+
+  // Browser clients on another origin (Vite dev / Pages frontend) send
+  // Bearer JSON requests, so preflight must allow those headers.
+  app.use(
+    '*',
+    cors({
+      origin: deps.config.corsOrigins,
+      allowMethods: ['GET', 'POST', 'PATCH', 'DELETE', 'OPTIONS'],
+      allowHeaders: ['Authorization', 'Content-Type'],
+      maxAge: 600,
+    }),
+  );
 
   app.use('*', attachPrincipal);
   app.use('*', async (c, next) => {

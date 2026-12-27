@@ -11,6 +11,8 @@ const configSchema = z.object({
   OPENAI_MODEL: z.string().min(1).default('gpt-4o-mini'),
   AI_PROVIDER: z.enum(['auto', 'openai', 'fake']).default('auto'),
   ENCRYPTION_KEY: z.string().min(1).optional(),
+  /** Comma-separated browser origins allowed to call the API (CORS). */
+  CORS_ORIGINS: z.string().optional(),
 });
 
 export interface ServerConfig {
@@ -27,6 +29,15 @@ export interface ServerConfig {
   aiProvider: 'openai' | 'fake';
   /** Base64-encoded 32-byte key for WebCrypto credential encryption. */
   encryptionKey?: string;
+  /** Exact browser origins allowed by CORS; empty means no cross-origin access. */
+  corsOrigins: string[];
+}
+
+function parseCorsOrigins(raw: string | undefined): string[] {
+  return (raw ?? '')
+    .split(',')
+    .map((origin) => origin.trim().replace(/\/$/, ''))
+    .filter(Boolean);
 }
 
 export function loadConfig(
@@ -46,5 +57,6 @@ export function loadConfig(
     openAiModel: parsed.OPENAI_MODEL,
     aiProvider,
     encryptionKey: parsed.ENCRYPTION_KEY,
+    corsOrigins: parseCorsOrigins(parsed.CORS_ORIGINS),
   };
 }

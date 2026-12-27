@@ -29,9 +29,11 @@ function generateToken(): string {
 export async function createInvitation(
   repos: Repositories,
   actorUserId: string,
+  actorRole: OrgRole,
   orgId: string,
   input: { email: string; role: OrgRole },
 ) {
+  assertCanManageOwnerRole(actorRole, input.role);
   const email = input.email.trim().toLowerCase();
   const pending = await repos.invitations.findPendingByEmail(orgId, email);
   if (pending) throw conflict('A pending invitation already exists for this email');
@@ -109,8 +111,7 @@ export async function createOrganization(repos: Repositories, actorUserId: strin
     slug = `${base}-${suffix}`;
     suffix += 1;
   }
-  const org = await repos.orgs.createOrg({ name, slug });
-  await repos.orgs.addMembership({ orgId: org.id, userId: actorUserId, role: 'owner' });
+  const org = await repos.orgs.createOrgWithOwner({ name, slug }, actorUserId);
   await repos.audit.append({
     orgId: org.id,
     actorUserId,
@@ -121,12 +122,21 @@ export async function createOrganization(repos: Repositories, actorUserId: strin
   return org;
 }
 
+/** Admins manage roles up to their own; only owners may grant or touch owner. */
+function assertCanManageOwnerRole(actorRole: OrgRole, ...targetRoles: (OrgRole | null | undefined)[]) {
+  if (actorRole !== 'owner' && targetRoles.includes('owner')) {
+    throw forbidden('Only an organization owner can grant, change or remove the owner role');
+  }
+}
+
 export async function addMember(
   repos: Repositories,
   actorUserId: string,
+  actorRole: OrgRole,
   orgId: string,
   input: { userId: string; role: OrgRole },
 ) {
+  assertCanManageOwnerRole(actorRole, input.role);
   const existing = await repos.orgs.findMembership(orgId, input.userId);
   if (existing) throw conflict('User is already a member of this organization');
   const membership = await repos.orgs.addMembership({ orgId, ...input });
@@ -140,23 +150,34 @@ export async function addMember(
   return membership;
 }
 
-async function assertNotLastOwner(repos: Repositories, orgId: string, userId: string, nextRole: OrgRole | null) {
+async function findMembershipOr404(repos: Repositories, orgId: string, userId: string) {
   const current = await repos.orgs.findMembership(orgId, userId);
   if (!current) throw notFound('Membership');
+  return current;
+}
+
+async function assertNotLastOwner(
+  repos: Repositories,
+  orgId: string,
+  current: { role: OrgRole },
+  nextRole: OrgRole | null,
+) {
   if (current.role === 'owner' && nextRole !== 'owner' && (await repos.orgs.countOwners(orgId)) <= 1) {
     throw conflict('This organization must keep at least one owner');
   }
-  return current;
 }
 
 export async function updateMemberRole(
   repos: Repositories,
   actorUserId: string,
+  actorRole: OrgRole,
   orgId: string,
   userId: string,
   role: OrgRole,
 ) {
-  await assertNotLastOwner(repos, orgId, userId, role);
+  const current = await findMembershipOr404(repos, orgId, userId);
+  assertCanManageOwnerRole(actorRole, current.role, role);
+  await assertNotLastOwner(repos, orgId, current, role);
   const updated = await repos.orgs.updateMembershipRole(orgId, userId, role);
   if (!updated) throw notFound('Membership');
   await repos.audit.append({
@@ -169,15 +190,27 @@ export async function updateMemberRole(
   return updated;
 }
 
-export async function removeMember(repos: Repositories, actorUserId: string, orgId: string, userId: string) {
-  await assertNotLastOwner(repos, orgId, userId, null);
-  const removed = await repos.orgs.removeMembership(orgId, userId);
-  if (!removed) throw notFound('Membership');
-  await repos.audit.append({
-    orgId,
-    actorUserId,
-    action: 'membership.removed',
-    entityType: 'memberships',
-    entityId: userId,
+export async function removeMember(
+  repos: Repositories,
+  actorUserId: string,
+  actorRole: OrgRole,
+  orgId: string,
+  userId: string,
+) {
+  return repos.transaction(async (txRepos) => {
+    const current = await findMembershipOr404(txRepos, orgId, userId);
+    assertCanManageOwnerRole(actorRole, current.role);
+    await assertNotLastOwner(txRepos, orgId, current, null);
+    // Write the audit row before removing a self-leaving member: the
+    // audit-insert policy requires the actor to still belong to the org.
+    await txRepos.audit.append({
+      orgId,
+      actorUserId,
+      action: 'membership.removed',
+      entityType: 'memberships',
+      entityId: userId,
+    });
+    const removed = await txRepos.orgs.removeMembership(orgId, userId);
+    if (!removed) throw notFound('Membership');
   });
 }

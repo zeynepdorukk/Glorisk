@@ -68,6 +68,26 @@ describe('supabase JWT verification', () => {
     });
     expect(res.status).toBe(401);
   });
+
+  it('allows configured browser origins and denies others with CORS headers', async () => {
+    const corsConfig = loadConfig({ NODE_ENV: 'test', CORS_ORIGINS: 'https://app.example.test/' });
+    const corsApp = createApp({ config: corsConfig, repos: createMemoryRepositories(stubGlobal) });
+    const preflight = await corsApp.request('/v1/me', {
+      method: 'OPTIONS',
+      headers: {
+        origin: 'https://app.example.test',
+        'access-control-request-method': 'GET',
+        'access-control-request-headers': 'authorization,content-type',
+      },
+    });
+    expect(preflight.status).toBe(204);
+    expect(preflight.headers.get('access-control-allow-origin')).toBe('https://app.example.test');
+    expect(preflight.headers.get('access-control-allow-headers')?.toLowerCase()).toContain('authorization');
+
+    const denied = await corsApp.request('/health', { headers: { origin: 'https://evil.example.test' } });
+    expect(denied.status).toBe(200);
+    expect(denied.headers.get('access-control-allow-origin')).toBeNull();
+  });
 });
 
 describe('organization invitations', () => {

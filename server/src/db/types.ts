@@ -311,7 +311,8 @@ export interface TariffLineResult {
 /* ---------------------------------------------------------- repositories */
 
 export interface OrgRepo {
-  createOrg(input: { name: string; slug: string }): Promise<Organization>;
+  /** Atomically creates an organization and its first owner membership. */
+  createOrgWithOwner(input: { name: string; slug: string }, ownerUserId: string): Promise<Organization>;
   getOrg(orgId: string): Promise<Organization | null>;
   getOrgBySlug(slug: string): Promise<Organization | null>;
   findMembership(orgId: string, userId: string): Promise<Membership | null>;

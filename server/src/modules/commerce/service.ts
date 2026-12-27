@@ -142,6 +142,10 @@ export async function createListing(
 ) {
   const product = await repos.catalog.getProduct(orgId, input.productId);
   if (!product) throw notFound('Product');
+  if (input.variantId) {
+    const variants = await repos.catalog.listVariants(orgId, input.productId);
+    if (!variants.some((variant) => variant.id === input.variantId)) throw notFound('Variant');
+  }
   const channel = await repos.catalog.getChannel(orgId, input.channelId);
   if (!channel) throw notFound('Sales channel');
   const listing = await repos.catalog.createListing({

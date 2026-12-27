@@ -20,7 +20,7 @@ import postgres from 'postgres';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { confirmImport, previewImport } from '../modules/ingestion/service.js';
-import { acceptInvitation, createInvitation } from '../modules/identity/service.js';
+import { acceptInvitation, addMember, createInvitation, createOrganization, removeMember, updateMemberRole } from '../modules/identity/service.js';
 import { createMemoryRepositories } from './memory.js';
 import { createPgRepositories } from './pg.js';
 import type { GlobalRepo } from './types.js';
@@ -95,6 +95,7 @@ async function bootEngine(dataDir: string, applySchema: boolean, port: number): 
         'supabase/migrations/20261226120100_rls_policies.sql',
         'supabase/migrations/20261226120200_imports_and_constraints.sql',
         'supabase/migrations/20261226120300_invitations.sql',
+        'supabase/migrations/20261226120400_org_isolation_hardening.sql',
       ]) {
         await client.query(await readRepo(file));
       }
@@ -222,11 +223,28 @@ describePg('postgres repositories (integration)', () => {
     expect(products.filter((p) => p.sku === 'W-1')).toHaveLength(1);
   }, 120_000);
 
+  it('creates an organization with its owner under RLS and enforces role hierarchy', async () => {
+    const reposA = reposFor(USER_A);
+    const org = await createOrganization(reposA, USER_A, 'RLS Bootstrap Co');
+    expect(org.slug).toBe('rls-bootstrap-co');
+    expect((await reposA.orgs.findMembership(org.id, USER_A))?.role).toBe('owner');
+    expect((await reposA.audit.listByOrg(org.id)).some((entry) => entry.action === 'organization.created')).toBe(true);
+
+    await addMember(reposA, USER_A, 'owner', org.id, { userId: USER_B, role: 'admin' });
+    await expect(
+      updateMemberRole(reposFor(USER_B), USER_B, 'admin', org.id, USER_B, 'owner'),
+    ).rejects.toMatchObject({ status: 403 });
+    expect((await reposA.orgs.findMembership(org.id, USER_B))?.role).toBe('admin');
+
+    await removeMember(reposFor(USER_B), USER_B, 'admin', org.id, USER_B);
+    expect(await reposA.orgs.findMembership(org.id, USER_B)).toBeNull();
+  }, 60_000);
+
   it('invitation acceptance creates a membership under RLS', async () => {
     const USER_E = 'eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee';
     const reposA = reposFor(USER_A);
     const reposE = reposFor(USER_E);
-    const { invitation, token } = await createInvitation(reposA, USER_A, ORG1, { email: 'invitee@example.com', role: 'analyst' });
+    const { invitation, token } = await createInvitation(reposA, USER_A, 'owner', ORG1, { email: 'invitee@example.com', role: 'analyst' });
     expect(invitation.email).toBe('invitee@example.com');
     expect((invitation as unknown as Record<string, unknown>)['tokenHash']).toBeUndefined();
 
@@ -249,6 +267,10 @@ describePg('postgres repositories (integration)', () => {
     await expect(
       acceptInvitation(reposE, { userId: USER_E, email: 'invitee@example.com' }, token),
     ).rejects.toMatchObject({ status: 422 });
+
+    // Self-leave removes access and still writes its audit row inside RLS.
+    await removeMember(reposE, USER_E, 'analyst', ORG1, USER_E);
+    expect(await reposE.catalog.listProducts(ORG1)).toHaveLength(0);
   }, 60_000);
 
   it('data survives a full engine restart on the same dataDir', async () => {

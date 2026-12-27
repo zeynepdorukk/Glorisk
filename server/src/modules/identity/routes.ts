@@ -58,10 +58,10 @@ export function identityRoutes(): Hono<{ Variables: AppVariables }> {
   });
 
   app.post('/orgs/:orgId/invitations', requireAuth, async (c) => {
-    assertOrgRole(c, 'admin');
+    const actorRole = assertOrgRole(c, 'admin');
     const principal = requirePrincipal(c);
     const body = await parseBody(c, inviteSchema);
-    const result = await createInvitation(c.var.repos, principal.userId, c.req.param('orgId'), body);
+    const result = await createInvitation(c.var.repos, principal.userId, actorRole, c.req.param('orgId'), body);
     return c.json({ invitation: result.invitation, token: result.token }, 201);
   });
 
@@ -92,20 +92,21 @@ export function identityRoutes(): Hono<{ Variables: AppVariables }> {
   });
 
   app.post('/orgs/:orgId/members', async (c) => {
-    assertOrgRole(c, 'admin');
+    const actorRole = assertOrgRole(c, 'admin');
     const principal = requirePrincipal(c);
     const body = await parseBody(c, addMemberSchema);
-    const membership = await addMember(c.var.repos, principal.userId, c.req.param('orgId'), body);
+    const membership = await addMember(c.var.repos, principal.userId, actorRole, c.req.param('orgId'), body);
     return c.json({ membership }, 201);
   });
 
   app.patch('/orgs/:orgId/members/:userId', async (c) => {
-    assertOrgRole(c, 'admin');
+    const actorRole = assertOrgRole(c, 'admin');
     const principal = requirePrincipal(c);
     const body = await parseBody(c, updateRoleSchema);
     const membership = await updateMemberRole(
       c.var.repos,
       principal.userId,
+      actorRole,
       c.req.param('orgId'),
       c.req.param('userId'),
       body.role,
@@ -115,9 +116,10 @@ export function identityRoutes(): Hono<{ Variables: AppVariables }> {
 
   app.delete('/orgs/:orgId/members/:userId', async (c) => {
     const principal = requirePrincipal(c);
+    const userId = c.req.param('userId');
     // Org admins manage members; anyone may leave (remove themselves).
-    if (principal.userId !== c.req.param('userId')) assertOrgRole(c, 'admin');
-    await removeMember(c.var.repos, principal.userId, c.req.param('orgId'), c.req.param('userId'));
+    const actorRole = assertOrgRole(c, principal.userId === userId ? 'viewer' : 'admin');
+    await removeMember(c.var.repos, principal.userId, actorRole, c.req.param('orgId'), userId);
     return c.body(null, 204);
   });
 

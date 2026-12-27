@@ -13,6 +13,7 @@ project** (Phase 1, 2026-12-26). Decisions and rationale:
 | `supabase/migrations/20261226120100_rls_policies.sql` | RLS helpers (`is_org_member`, `has_org_role`, `shares_org_with`), policies, grants |
 | `supabase/migrations/20261226120200_imports_and_constraints.sql` | `imports` history table + policies, audit-insert policy, cost/inventory natural-key unique indexes |
 | `supabase/migrations/20261226120300_invitations.sql` | `invitations` (token-hash only, pending-unique email per org) + admin-gated policies |
+| `supabase/migrations/20261226120400_org_isolation_hardening.sql` | Trusted org bootstrap (drops direct client org inserts), membership role-hierarchy/last-owner trigger, actor+org-scoped audit inserts |
 | `supabase/tests/_local_stubs.sql` | Vanilla-Postgres-only stub `auth` schema + roles for local validation. **Never run on hosted Supabase.** |
 | `supabase/tests/schema_validation.sql` | Persona assertions (owner/analyst/viewer/anon) |
 | `supabase/tests/run-validation.mjs` | PGlite harness — `npm run test:schema` |
@@ -51,13 +52,20 @@ Two table classes:
 | Read audit log | | | ✓ | ✓ |
 
 Updates re-test the role in `WITH CHECK`, so a row cannot be moved
-into another org. `actions` additionally enforces its state machine
+into another org. A membership trigger enforces the same hierarchy on
+memberships: admins can manage roles up to admin, only owners can
+grant/change/remove owner memberships, and the last owner can never
+leave or be demoted. Organizations are created together with their
+first owner through the trusted server path (clients have no direct
+insert policy). `actions` additionally enforces its state machine
 in a `BEFORE` trigger (`draft → pending_approval → approved/rejected
 → executing → executed/failed`, terminal states locked), stamps
 `decided_by/decided_at` on decisions, and requires new actions to
 start as drafts. Sensitive tables (`actions`, `memberships`,
 `organizations`, `sales_channels`) write append-only `audit_log`
-rows via a definer trigger; clients cannot insert audit rows.
+rows via a definer trigger; authenticated callers may only append
+audit rows attributed to themselves in an org they belong to, and
+cannot read the log unless they are an org admin.
 
 ## Table catalogue
 
@@ -124,12 +132,14 @@ npm run test:schema   # PGlite (real Postgres, in-process)
 ```
 
 Runs stubs → all migrations → persona assertions and currently
-passes: **30 public tables, 93 RLS policies**. Assertions cover
+passes: **30 public tables, 92 RLS policies**. Assertions cover
 cross-org invisibility (0-row updates), viewer/analyst write denial,
-admin-only deletes and audit visibility, SKU/check-constraint
-violations, the full action lifecycle with trigger-stamped decider,
-anon access limited to global tables, and authenticated writes to
-global tables being denied. On a hosted Supabase project, apply the
+admin-only deletes and audit visibility, admin privilege-escalation
+denial (owner role/last-owner guard), self-scoped audit inserts,
+trusted-only org creation, SKU/check-constraint violations, the full
+action lifecycle with trigger-stamped decider, anon access limited
+to global tables, and authenticated writes to global tables being
+denied. On a hosted Supabase project, apply the
 migrations with the Supabase CLI instead and skip the stubs file.
 
 ## Deliberately not yet included

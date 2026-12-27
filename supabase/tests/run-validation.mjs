@@ -23,6 +23,7 @@ const files = [
   'supabase/migrations/20261226120100_rls_policies.sql',
   'supabase/migrations/20261226120200_imports_and_constraints.sql',
   'supabase/migrations/20261226120300_invitations.sql',
+  'supabase/migrations/20261226120400_org_isolation_hardening.sql',
   'supabase/tests/schema_validation.sql',
 ];
 

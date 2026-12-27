@@ -14,7 +14,8 @@ insert into auth.users (id, raw_user_meta_data) values
   ('aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', '{"name":"Owner A"}'),
   ('bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb', '{"name":"Analyst B"}'),
   ('dddddddd-dddd-dddd-dddd-dddddddddddd', '{"name":"Viewer D"}'),
-  ('cccccccc-cccc-cccc-cccc-cccccccccccc', '{"name":"Owner C"}')
+  ('cccccccc-cccc-cccc-cccc-cccccccccccc', '{"name":"Owner C"}'),
+  ('eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee', '{"name":"Admin E"}')
 on conflict (id) do nothing;
 
 insert into public.organizations (id, name, slug) values
@@ -26,6 +27,7 @@ insert into public.memberships (org_id, user_id, role) values
   ('11111111-1111-1111-1111-111111111111', 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', 'owner'),
   ('11111111-1111-1111-1111-111111111111', 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb', 'analyst'),
   ('11111111-1111-1111-1111-111111111111', 'dddddddd-dddd-dddd-dddd-dddddddddddd', 'viewer'),
+  ('11111111-1111-1111-1111-111111111111', 'eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee', 'admin'),
   ('22222222-2222-2222-2222-222222222222', 'cccccccc-cccc-cccc-cccc-cccccccccccc', 'owner')
 on conflict (org_id, user_id) do nothing;
 
@@ -151,6 +153,65 @@ begin
   if n <> 0 then raise exception 'B analyst: audit_log leaked % rows', n; end if;
 end $$;
 
+-- audit inserts are scoped to the caller's own actor id and organization
+do $$
+begin
+  begin
+    insert into public.audit_log (org_id, actor_user_id, action, entity_type)
+    values ('22222222-2222-2222-2222-222222222222', 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb', 'forged', 'test');
+    raise exception 'ASSERT FAILED: analyst forged an audit row in another org';
+  exception when insufficient_privilege then null;
+  end;
+  begin
+    insert into public.audit_log (org_id, actor_user_id, action, entity_type)
+    values ('11111111-1111-1111-1111-111111111111', 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', 'spoofed', 'test');
+    raise exception 'ASSERT FAILED: analyst attributed an audit row to another actor';
+  exception when insufficient_privilege then null;
+  end;
+  insert into public.audit_log (org_id, actor_user_id, action, entity_type)
+  values ('11111111-1111-1111-1111-111111111111', 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb', 'test.own', 'test');
+end $$;
+
+reset role;
+
+-- ------------------------------------------------ persona E: org admin
+select set_config('request.jwt.claims', '{"sub":"eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee"}', false);
+set role authenticated;
+
+do $$
+begin
+  -- clients cannot create unowned organizations directly
+  begin
+    insert into public.organizations (name, slug) values ('Rogue Org', 'rogue-org');
+    raise exception 'ASSERT FAILED: admin created an unowned organization directly';
+  exception when insufficient_privilege then null;
+  end;
+  -- admin cannot promote self to owner
+  begin
+    update public.memberships set role = 'owner'
+    where org_id = '11111111-1111-1111-1111-111111111111'
+      and user_id = 'eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee';
+    raise exception 'ASSERT FAILED: admin promoted self to owner';
+  exception when insufficient_privilege then null;
+  end;
+  -- admin cannot demote an owner
+  begin
+    update public.memberships set role = 'admin'
+    where org_id = '11111111-1111-1111-1111-111111111111'
+      and user_id = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
+    raise exception 'ASSERT FAILED: admin demoted an owner';
+  exception when insufficient_privilege then null;
+  end;
+  -- admin cannot remove an owner
+  begin
+    delete from public.memberships
+    where org_id = '11111111-1111-1111-1111-111111111111'
+      and user_id = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
+    raise exception 'ASSERT FAILED: admin removed an owner';
+  exception when insufficient_privilege then null;
+  end;
+end $$;
+
 reset role;
 
 -- ------------------------------------------------ persona D: org viewer
@@ -208,6 +269,23 @@ begin
     insert into public.markets (iso3, name) values ('FRA', 'France');
     raise exception 'ASSERT FAILED: authenticated inserted a global market';
   exception when insufficient_privilege then null;
+  end;
+end $$;
+
+reset role;
+
+-- ------------------------------------------- last-owner invariant (owner C)
+select set_config('request.jwt.claims', '{"sub":"cccccccc-cccc-cccc-cccc-cccccccccccc"}', false);
+set role authenticated;
+
+do $$
+begin
+  begin
+    delete from public.memberships
+    where org_id = '22222222-2222-2222-2222-222222222222'
+      and user_id = 'cccccccc-cccc-cccc-cccc-cccccccccccc';
+    raise exception 'ASSERT FAILED: last owner left the organization';
+  exception when check_violation then null;
   end;
 end $$;
 

@@ -11,6 +11,8 @@ const USER_A = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
 const USER_B = 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb';
 const USER_C = 'cccccccc-cccc-cccc-cccc-cccccccccccc';
 const USER_D = 'dddddddd-dddd-dddd-dddd-dddddddddddd';
+const USER_E = 'eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee';
+const USER_F = 'ffffffff-ffff-ffff-ffff-ffffffffffff';
 
 const MARKETS: MarketSummary[] = [
   { iso3: 'TUR', iso2: 'TR', name: 'Türkiye', region: 'Europe & Central Asia', incomeLevel: 'Upper middle income', score: 61, band: 'high', grade: 'D', rank: 51, percentile: 76, confidence: 'high', trajectory: [[2015, 52.3], [2025, 65]] },
@@ -106,7 +108,7 @@ beforeAll(async () => {
   const created2 = await req('/v1/orgs', { user: USER_C, role: 'owner', body: { name: 'Beta Distribution' } });
   org2 = ((await created2.json()) as { org: { id: string } }).org.id;
 
-  for (const [userId, role] of [[USER_B, 'analyst'], [USER_D, 'viewer']] as const) {
+  for (const [userId, role] of [[USER_B, 'analyst'], [USER_D, 'viewer'], [USER_E, 'admin'], [USER_F, 'viewer']] as const) {
     const res = await req(`/v1/orgs/${org1}/members`, { user: USER_A, orgId: org1, role: 'owner', body: { userId, role } });
     expect(res.status).toBe(201);
   }
@@ -204,6 +206,51 @@ describe('authorization and tenant isolation', () => {
       body: { kind: 'unit_cost', basis: 'per_unit', amount: 12.5 },
     });
     expect(res.status).toBe(201);
+  });
+
+  it('admins cannot grant owner, alter an owner, or remove an owner', async () => {
+    const escalate = await req(`/v1/orgs/${org1}/members/${USER_E}`, {
+      method: 'PATCH', user: USER_E, orgId: org1, role: 'admin', body: { role: 'owner' },
+    });
+    expect(escalate.status).toBe(403);
+
+    const demoteOwner = await req(`/v1/orgs/${org1}/members/${USER_A}`, {
+      method: 'PATCH', user: USER_E, orgId: org1, role: 'admin', body: { role: 'admin' },
+    });
+    expect(demoteOwner.status).toBe(403);
+
+    const removeOwner = await req(`/v1/orgs/${org1}/members/${USER_A}`, {
+      method: 'DELETE', user: USER_E, orgId: org1, role: 'admin',
+    });
+    expect(removeOwner.status).toBe(403);
+
+    const addOwner = await req(`/v1/orgs/${org1}/members`, {
+      user: USER_E, orgId: org1, role: 'admin', body: { userId: USER_C, role: 'owner' },
+    });
+    expect(addOwner.status).toBe(403);
+
+    const inviteOwner = await req(`/v1/orgs/${org1}/invitations`, {
+      user: USER_E, orgId: org1, role: 'admin', body: { email: 'new-owner@example.com', role: 'owner' },
+    });
+    expect(inviteOwner.status).toBe(403);
+
+    const addAnalyst = await req(`/v1/orgs/${org1}/members`, {
+      user: USER_E, orgId: org1, role: 'admin', body: { userId: '99999999-9999-9999-9999-999999999999', role: 'analyst' },
+    });
+    expect(addAnalyst.status).toBe(201);
+  });
+
+  it('viewers may leave; the last owner may not', async () => {
+    const lastOwner = await req(`/v1/orgs/${org1}/members/${USER_A}`, {
+      method: 'DELETE', user: USER_A, orgId: org1, role: 'owner',
+    });
+    expect(lastOwner.status).toBe(409);
+
+    const leave = await req(`/v1/orgs/${org1}/members/${USER_F}`, {
+      method: 'DELETE', user: USER_F, orgId: org1, role: 'viewer',
+    });
+    expect(leave.status).toBe(204);
+    expect(await repos.orgs.findMembership(org1, USER_F)).toBeNull();
   });
 });
 
@@ -304,8 +351,7 @@ describe('ai orchestration', () => {
       },
     };
     const badRepos = createMemoryRepositories(stubGlobal);
-    const badOrg = await badRepos.orgs.createOrg({ name: 'Citation Test Org', slug: 'citation-test-org' });
-    await badRepos.orgs.addMembership({ orgId: badOrg.id, userId: USER_B, role: 'analyst' });
+    const badOrg = await badRepos.orgs.createOrgWithOwner({ name: 'Citation Test Org', slug: 'citation-test-org' }, USER_B);
     const badApp = createApp({ config, repos: badRepos, ai: badProvider });
     const res = await badApp.request(`/v1/orgs/${badOrg.id}/ai/narrative`, {
       method: 'POST',
@@ -342,6 +388,24 @@ describe('commerce channels and reports', () => {
       user: USER_A, orgId: org1, role: 'owner', body: {},
     });
     expect(res.status).toBe(501);
+  });
+
+  it('rejects a listing whose variant does not belong to the product', async () => {
+    const productRes = await req(`/v1/orgs/${org1}/products`, {
+      user: USER_B, orgId: org1, role: 'analyst', body: { name: 'Listing Product', sku: 'LP-1' },
+    });
+    const product = ((await productRes.json()) as { product: { id: string } }).product;
+    const channelRes = await req(`/v1/orgs/${org1}/channels`, {
+      user: USER_A, orgId: org1, role: 'owner', body: { kind: 'manual', name: 'Listing Channel' },
+    });
+    const channel = ((await channelRes.json()) as { channel: { id: string } }).channel;
+    const bad = await req(`/v1/orgs/${org1}/listings`, {
+      user: USER_B,
+      orgId: org1,
+      role: 'analyst',
+      body: { productId: product.id, variantId: '00000000-0000-0000-0000-000000000001', channelId: channel.id },
+    });
+    expect(bad.status).toBe(404);
   });
 
   it('generates and downloads a real Excel report', async () => {

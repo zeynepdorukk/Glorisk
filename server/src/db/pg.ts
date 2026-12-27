@@ -92,9 +92,9 @@ export class PgExecutor {
 
   /**
    * Trusted transaction on the owner connection (no SET ROLE, RLS
-   * bypassed as table owner). Reserved for invitation acceptance,
-   * where the caller has already verified the token hash, expiry
-   * and email match — never for ordinary user operations.
+   * bypassed as table owner). Reserved for invitation acceptance and
+   * organization bootstrap, where service code has already verified
+   * the caller — never for ordinary user operations.
    */
   async trusted<T>(fn: (tx: PgTx) => Promise<T>): Promise<T> {
     const existing = this.als.getStore();
@@ -166,9 +166,13 @@ function mapImport(r: any): ImportRecord {
 
 class PgOrgs implements OrgRepo {
   constructor(private readonly exec: PgExecutor) {}
-  async createOrg(input: { name: string; slug: string }) {
-    return this.exec.tx(async (tx) => {
+  async createOrgWithOwner(input: { name: string; slug: string }, ownerUserId: string) {
+    // RLS intentionally forbids direct client organization inserts: a new
+    // org must never exist without its first owner. The server path creates
+    // both rows atomically on the trusted owner connection.
+    return this.exec.trusted(async (tx) => {
       const [row] = await tx`insert into public.organizations (name, slug) values (${input.name}, ${input.slug}) returning *`;
+      await tx`insert into public.memberships (org_id, user_id, role) values (${row.id}, ${ownerUserId}, 'owner')`;
       return mapOrg(row);
     });
   }
@@ -179,7 +183,9 @@ class PgOrgs implements OrgRepo {
     });
   }
   async getOrgBySlug(slug: string) {
-    return this.exec.tx(async (tx) => {
+    // Used only by the service's uniqueness probe before creating an org;
+    // RLS would otherwise hide existing slugs owned by other tenants.
+    return this.exec.trusted(async (tx) => {
       const [row] = await tx`select * from public.organizations where slug = ${slug}`;
       return row ? mapOrg(row) : null;
     });

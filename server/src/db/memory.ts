@@ -59,10 +59,15 @@ class MemoryOrgs implements OrgRepo {
   orgs = new Map<string, Organization>();
   memberships: Membership[] = [];
 
-  async createOrg(input: { name: string; slug: string }): Promise<Organization> {
+  async createOrgRecord(input: { name: string; slug: string }): Promise<Organization> {
     const ts = nowIso();
     const org: Organization = { id: newId(), name: input.name, slug: input.slug, archivedAt: null, createdAt: ts, updatedAt: ts };
     this.orgs.set(org.id, org);
+    return org;
+  }
+  async createOrgWithOwner(input: { name: string; slug: string }, ownerUserId: string): Promise<Organization> {
+    const org = await this.createOrgRecord(input);
+    await this.addMembership({ orgId: org.id, userId: ownerUserId, role: 'owner' });
     return org;
   }
   async getOrg(orgId: string) {
